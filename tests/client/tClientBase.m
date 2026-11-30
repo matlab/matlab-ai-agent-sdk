@@ -261,10 +261,10 @@ classdef tClientBase < matlab.unittest.TestCase
     methods (Test, TestTags = {'Unit'})
         %% BuiltInTool encoding
         function encodeTool_builtInTool_producesFunctionStructWithParameters(testCase)
-            findFcn = @(~) "/path/skill/SKILL.md";
+            findFcn = @(~) deal("/path/skill/SKILL.md", 0);
             readFcn = @(~) sprintf("---\nname: skill\ndescription: d\n---\nBody");
             reg = aisdk.internal.SkillRegistry(pwd, ...
-                DiscoverSkillsFcn=findFcn, FileReadFcn=readFcn, LastModifiedFcn=@(~) 1);
+                DiscoverSkillsFcn=findFcn, FileReadFcn=readFcn, SnapshotFcn=@(~) table());
             tool = aisdk.tool.LoadSkillTool(reg);
             schema = captureToolSchema(tool);
             testCase.verifyEqual(schema.type, "object");

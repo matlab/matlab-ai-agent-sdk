@@ -50,6 +50,15 @@ classdef tLoadSkillTool < matlab.unittest.TestCase
                 "aisdk:skills:SkillNotFound");
         end
 
+        function evaluate_withNestedResourcePath_returnsContent(testCase)
+            tool = testCase.createToolWithResource("references/monte-carlo/ir-monte-carlo.md");
+
+            output = tool.evaluate(struct('name', ...
+                'res-skill/references/monte-carlo/ir-monte-carlo.md'));
+
+            testCase.verifyEqual(output, "guide content");
+        end
+
         function description_referencesCorrectToolName(testCase)
             tool = testCase.createTool();
             testCase.verifySubstring(tool.Description, tool.Name);
@@ -66,22 +75,26 @@ classdef tLoadSkillTool < matlab.unittest.TestCase
 
     methods (Access = private)
         function tool = createTool(testCase) %#ok<MANU>
-            findFcn = @(~) "/path/test-skill/SKILL.md";
+            findFcn = @(~) deal("/path/test-skill/SKILL.md", 0);
             readFcn = @(~) sprintf("---\nname: test-skill\ndescription: Test skill\n---\nBody of test-skill.");
             reg = aisdk.internal.SkillRegistry(pwd, ...
-                DiscoverSkillsFcn=findFcn, FileReadFcn=readFcn, LastModifiedFcn=@(~) 1);
+                DiscoverSkillsFcn=findFcn, FileReadFcn=readFcn, SnapshotFcn=@(~) table());
             tool = aisdk.tool.LoadSkillTool(reg);
         end
 
-        function tool = createToolWithResource(testCase)
+        function tool = createToolWithResource(testCase, resourcePath)
+            arguments
+                testCase
+                resourcePath = "references/guide.md"
+            end
             tmpDir = testCase.createTemporaryFolder();
             skillDir = fullfile(tmpDir, "res-skill-folder");
             mkdir(skillDir);
-            refsDir = fullfile(skillDir, "references");
-            mkdir(refsDir);
+            resourceFile = fullfile(skillDir, resourcePath);
+            mkdir(fileparts(resourceFile));
             writelines(["---"; "name: res-skill"; "description: has resources"; "---"; "Body"], ...
                 fullfile(skillDir, "SKILL.md"));
-            file = fopen(fullfile(refsDir, "guide.md"), 'w');
+            file = fopen(resourceFile, 'w');
             cleanup = onCleanup(@() fclose(file));
             fprintf(file, '%s', "guide content");
             clear cleanup

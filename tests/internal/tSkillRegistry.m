@@ -4,8 +4,13 @@ classdef tSkillRegistry < matlab.unittest.TestCase
 %   Copyright 2026 The MathWorks, Inc.
 
     properties (TestParameter)
-        LiteralIndicator = {"|", "|-"}
-        FoldedIndicator = {">", ">-"}
+        ChangedMetadata = struct( ...
+            'nonMaximumTimestamp', struct('Paths', ["a"; "b"], 'Rows', [0 1 15; 0 1 20]), ...
+            'sizeOnly', struct('Paths', ["a"; "b"], 'Rows', [0 2 10; 0 1 20]), ...
+            'addedEntry', struct('Paths', ["a"; "b"; "c"], 'Rows', [0 1 10; 0 1 20; 0 1 5]), ...
+            'deletedEntry', struct('Paths', "b", 'Rows', [0 1 20]), ...
+            'changedEntryType', struct('Paths', ["a"; "b"], 'Rows', [1 1 10; 0 1 20]))
+        SkillFolderDepth = struct("categorySkill", 2, "boundarySkill", 6)
         ValidFrontmatter = struct( ...
             'nameAtLimit', struct('Name', string(repmat('a', 1, 64)), 'Description', "desc"), ...
             'descriptionAtLimit', struct('Name', "valid-skill", 'Description', string(repmat('d', 1, 1024))))
@@ -15,7 +20,8 @@ classdef tSkillRegistry < matlab.unittest.TestCase
             'leadingHyphen', struct('Name', "-invalid", 'Description', "desc"), ...
             'trailingHyphen', struct('Name', "invalid-", 'Description', "desc"), ...
             'consecutiveHyphens', struct('Name', "invalid--name", 'Description', "desc"), ...
-            'descriptionTooLong', struct('Name', "valid-skill", 'Description', string(repmat('d', 1, 1025))))
+            'descriptionTooLong', struct('Name', "valid-skill", 'Description', string(repmat('d', 1, 1025))), ...
+            'unsupportedQuotedEscape', struct('Name', "valid-skill", 'Description', """Use \q"""))
     end
 
     methods (Test, TestTags = {'Unit'})
@@ -33,34 +39,106 @@ classdef tSkillRegistry < matlab.unittest.TestCase
             contents = dictionary(paths, ...
                 [sprintf("---\nname: skill-a\ndescription: Skill A\n---\nBody A"), ...
                  sprintf("---\nname: skill-b\ndescription: Skill B\n---\nBody B")]);
-            discoverFcn = @(~) paths;
+            discoverFcn = @(~) deal(paths, zeros(size(paths)));
             fileReadFcn = @(p) contents(string(p));
             reg = testCase.createRegistryWith(discoverFcn, fileReadFcn);
             testCase.verifyEqual(sort([reg.Skills.Name]), sort(["skill-a", "skill-b"]));
         end
 
-        function scan_skillWithSiblingFiles_preloadsResourcesUpToOneSubfolder(testCase)
-            tmpDir = testCase.createTemporaryFolder();
-            skillDir = fullfile(tmpDir, "my-skill");
-            mkdir(skillDir);
-            refsDir = fullfile(skillDir, "references");
-            mkdir(refsDir);
-            deepDir = fullfile(refsDir, "sub");
-            mkdir(deepDir);
+        function scan_withSharedDepthLimit_preloadsOnlyResourcesWithinSixLevels(testCase, SkillFolderDepth)
+            % Each case places SKILL.md at depth 2 or 6:
+            % root/                               depth 0
+            %   one/two/                          depth 2 (categorySkill)
+            %     three/four/five/six/            depth 6 (boundarySkill)
+            %       included.md
+            %       seven/                        depth 7
+            %         excluded.md
+            root = testCase.createTemporaryFolder();
+            folders = {"one", "two", "three", "four", "five", "six"};
+            skillDir = fullfile(root, folders{1:SkillFolderDepth});
+            boundary = fullfile(root, folders{:});
+            mkdir(fullfile(boundary, "seven"));
+            writelines(["---"; "name: my-skill"; "description: desc"; "---"; "Body"], ...
+                fullfile(skillDir, "SKILL.md"));
+            writelines("included", fullfile(boundary, "included.md"));
+            writelines("excluded", fullfile(boundary, "seven", "excluded.md"));
+            relativeFolders = string(folders(SkillFolderDepth + 1:end));
+            expected = join([relativeFolders, "included.md"], "/");
 
-            writelines(["---"; "name: my-skill"; "description: desc"; "---"; "Body"], fullfile(skillDir, "SKILL.md"));
-            writelines("example content", fullfile(skillDir, "example.m"));
-            writelines("guide content", fullfile(refsDir, "guide.md"));
-            writelines("deep content", fullfile(deepDir, "deep.md"));
+            registry = aisdk.internal.SkillRegistry(root);
 
-            reg = aisdk.internal.SkillRegistry(tmpDir);
-            skill = reg.Skills(1);
-            testCase.verifyTrue(isKey(skill.Resources, "references/guide.md"));
-            testCase.verifyTrue(isKey(skill.Resources, "example.m"));
-            testCase.verifyFalse(isKey(skill.Resources, "references/sub/deep.md"));
+            testCase.verifyEqual(keys(registry.Skills.Resources), expected);
+        end
+
+        function scan_withDiscoveredDepth_usesItWithoutMatchingRootPath(testCase)
+            % skillDir/                         discovered at depth 6
+            %   SKILL.md                        name: my-skill
+            %   included.md                     sibling resource
+            %   child/excluded.md               outside the shared depth budget
+            % The discovery callback returns a path outside the configured root.
+            skillDir = string(testCase.createTemporaryFolder());
+            scanRoot = string(testCase.createTemporaryFolder());
+            mkdir(fullfile(skillDir, "child"));
+            skillPath = fullfile(skillDir, "SKILL.md");
+            writelines(["---"; "name: my-skill"; "description: desc"; "---"; "Body"], skillPath);
+            writelines("included", fullfile(skillDir, "included.md"));
+            writelines("excluded", fullfile(skillDir, "child", "excluded.md"));
+
+            registry = aisdk.internal.SkillRegistry(scanRoot, ...
+                DiscoverSkillsFcn=@(~) deal(skillPath, 6));
+
+            testCase.verifyEqual(keys(registry.Skills.Resources), "included.md");
+        end
+
+        function scan_withSkillsAtDepthBoundary_discoversOnlySkillsWithinSixLevels(testCase)
+            % root/                   depth 0
+            %   a/b/c/d/e/six/        depth 6
+            %     SKILL.md            name: included
+            %     seven/              depth 7
+            %       SKILL.md          name: excluded
+            root = testCase.createTemporaryFolder();
+            boundary = fullfile(root, "a", "b", "c", "d", "e", "six");
+            mkdir(fullfile(boundary, "seven"));
+            writelines(["---"; "name: included"; "description: desc"; "---"; "Body"], ...
+                fullfile(boundary, "SKILL.md"));
+            writelines(["---"; "name: excluded"; "description: desc"; "---"; "Body"], ...
+                fullfile(boundary, "seven", "SKILL.md"));
+
+            registry = aisdk.internal.SkillRegistry(root);
+
+            testCase.verifyEqual([registry.Skills.Name], "included");
+        end
+
+        function scan_withNestedHiddenEntries_excludesHiddenResources(testCase)
+            % root/my-skill/
+            %   SKILL.md
+            %   references/
+            %     .hidden/guide.md    excluded
+            %     visible/
+            %       .secret           excluded
+            %       guide.md          included
+            root = testCase.createTemporaryFolder();
+            skillFolder = fullfile(root, "my-skill");
+            references = fullfile(skillFolder, "references");
+            mkdir(fullfile(references, ".hidden"));
+            mkdir(fullfile(references, "visible"));
+            writelines(["---"; "name: my-skill"; "description: desc"; "---"; "Body"], ...
+                fullfile(skillFolder, "SKILL.md"));
+            writelines("hidden folder", fullfile(references, ".hidden", "guide.md"));
+            writelines("hidden file", fullfile(references, "visible", ".secret"));
+            writelines("visible", fullfile(references, "visible", "guide.md"));
+
+            registry = aisdk.internal.SkillRegistry(root);
+
+            testCase.verifyEqual(keys(registry.Skills.Resources), ...
+                "references/visible/guide.md");
         end
 
         function scan_skillWithDotfile_excludesDotfileFromResources(testCase)
+            % root/my-skill/
+            %   SKILL.md
+            %   .env                  excluded
+            %   readme.txt            included
             tmpDir = testCase.createTemporaryFolder();
             skillDir = fullfile(tmpDir, "my-skill");
             mkdir(skillDir);
@@ -76,6 +154,9 @@ classdef tSkillRegistry < matlab.unittest.TestCase
         end
 
         function loadSkillImpl_dotfileInSubfolder_throwsResourceNotFound(testCase)
+            % root/my-skill/
+            %   SKILL.md
+            %   references/.secret    excluded
             tmpDir = testCase.createTemporaryFolder();
             skillDir = fullfile(tmpDir, "my-skill");
             refsDir = fullfile(skillDir, "references");
@@ -90,6 +171,9 @@ classdef tSkillRegistry < matlab.unittest.TestCase
         end
 
         function scan_nestedCategoryStructure_discoversSkillsAtDepthTwo(testCase)
+            % root/matlab-core/
+            %   skill-a/SKILL.md
+            %   skill-b/SKILL.md
             tmpDir = testCase.createTemporaryFolder();
             categoryDir = fullfile(tmpDir, "matlab-core");
             mkdir(fullfile(categoryDir, "skill-a"));
@@ -104,6 +188,9 @@ classdef tSkillRegistry < matlab.unittest.TestCase
         end
 
         function scan_mixedFlatAndNested_discoversAll(testCase)
+            % root/
+            %   flat-skill/SKILL.md
+            %   category/nested-skill/SKILL.md
             tmpDir = testCase.createTemporaryFolder();
             mkdir(fullfile(tmpDir, "flat-skill"));
             writelines(["---"; "name: flat-skill"; "description: flat"; "---"; "Body"], ...
@@ -118,6 +205,9 @@ classdef tSkillRegistry < matlab.unittest.TestCase
         end
 
         function scan_nestedWithDotfolder_skipsDotfolder(testCase)
+            % root/
+            %   .git/hooks/SKILL.md            excluded
+            %   category/real-skill/SKILL.md   discovered
             tmpDir = testCase.createTemporaryFolder();
             dotDir = fullfile(tmpDir, ".git", "hooks");
             mkdir(dotDir);
@@ -133,14 +223,14 @@ classdef tSkillRegistry < matlab.unittest.TestCase
         end
 
         function scan_skillWithNoSiblingFiles_hasEmptyResources(testCase)
-            discoverFcn = @(~) "/path/lonely/SKILL.md";
+            discoverFcn = @(~) deal("/path/lonely/SKILL.md", 0);
             fileReadFcn = @(~) sprintf("---\nname: lonely\ndescription: alone\n---\nBody");
             reg = testCase.createRegistryWith(discoverFcn, fileReadFcn);
             testCase.verifyEqual(reg.Skills(1).Resources, dictionary);
         end
 
         function scan_windowsLineEndings_parsesBodyCorrectly(testCase)
-            discoverFcn = @(~) "/path/crlf-skill/SKILL.md";
+            discoverFcn = @(~) deal("/path/crlf-skill/SKILL.md", 0);
             fileReadFcn = @(~) sprintf("---\r\nname: crlf-skill\r\ndescription: CRLF\r\n---\r\nBody with CRLF");
             reg = testCase.createRegistryWith(discoverFcn, fileReadFcn);
             testCase.verifyEqual(reg.Skills(1).Body, "Body with CRLF");
@@ -148,7 +238,7 @@ classdef tSkillRegistry < matlab.unittest.TestCase
 
         function scan_bomPrefixedContent_parsesCorrectly(testCase)
             bom = char(65279);
-            discoverFcn = @(~) "/path/bom-skill/SKILL.md";
+            discoverFcn = @(~) deal("/path/bom-skill/SKILL.md", 0);
             fileReadFcn = @(~) bom + sprintf("---\nname: bom-skill\ndescription: BOM test\n---\nBody after BOM");
             reg = testCase.createRegistryWith(discoverFcn, fileReadFcn);
             testCase.verifyEqual(reg.Skills(1).Name, "bom-skill");
@@ -164,7 +254,7 @@ classdef tSkillRegistry < matlab.unittest.TestCase
         end
 
         function construct_missingNameField_throwsInvalidFrontmatter(testCase)
-            discoverFcn = @(~) "/path/bad/SKILL.md";
+            discoverFcn = @(~) deal("/path/bad/SKILL.md", 0);
             fileReadFcn = @(~) sprintf("---\ndescription: no name\n---\nBody");
             testCase.verifyError( ...
                 @() testCase.createRegistryWith(discoverFcn, fileReadFcn), ...
@@ -172,7 +262,7 @@ classdef tSkillRegistry < matlab.unittest.TestCase
         end
 
         function construct_missingDescriptionField_throwsInvalidFrontmatter(testCase)
-            discoverFcn = @(~) "/path/bad/SKILL.md";
+            discoverFcn = @(~) deal("/path/bad/SKILL.md", 0);
             fileReadFcn = @(~) sprintf("---\nname: x\n---\nBody");
             testCase.verifyError( ...
                 @() testCase.createRegistryWith(discoverFcn, fileReadFcn), ...
@@ -185,7 +275,7 @@ classdef tSkillRegistry < matlab.unittest.TestCase
             content = "---" + newline + "name: " + input.Name + newline + ...
                 "description: " + input.Description + newline + "---" + newline + "Body";
 
-            reg = testCase.createRegistryWith(@(~) skillPath, @(~) content);
+            reg = testCase.createRegistryWith(@(~) deal(skillPath, 0), @(~) content);
 
             testCase.verifyEqual([reg.Skills.Name, reg.Skills.Description], ...
                 [input.Name, input.Description]);
@@ -198,12 +288,12 @@ classdef tSkillRegistry < matlab.unittest.TestCase
                 "description: " + input.Description + newline + "---" + newline + "Body";
 
             testCase.verifyError( ...
-                @() testCase.createRegistryWith(@(~) skillPath, @(~) content), ...
+                @() testCase.createRegistryWith(@(~) deal(skillPath, 0), @(~) content), ...
                 "aisdk:skills:InvalidFrontmatter");
         end
 
         function construct_unclosedFrontmatter_throwsInvalidFrontmatter(testCase)
-            discoverFcn = @(~) "/path/bad/SKILL.md";
+            discoverFcn = @(~) deal("/path/bad/SKILL.md", 0);
             fileReadFcn = @(~) sprintf("---\nname: x\ndescription: y\n");
             testCase.verifyError( ...
                 @() testCase.createRegistryWith(discoverFcn, fileReadFcn), ...
@@ -211,7 +301,7 @@ classdef tSkillRegistry < matlab.unittest.TestCase
         end
 
         function construct_noFrontmatter_throwsInvalidFrontmatter(testCase)
-            discoverFcn = @(~) "/path/bad/SKILL.md";
+            discoverFcn = @(~) deal("/path/bad/SKILL.md", 0);
             fileReadFcn = @(~) "No frontmatter here";
             testCase.verifyError( ...
                 @() testCase.createRegistryWith(discoverFcn, fileReadFcn), ...
@@ -219,7 +309,7 @@ classdef tSkillRegistry < matlab.unittest.TestCase
         end
 
         function construct_duplicateSkillNames_throwsDuplicateSkillName(testCase)
-            discoverFcn = @(~) ["/path/first-folder/SKILL.md", "/path2/second-folder/SKILL.md"];
+            discoverFcn = @(~) deal(["/path/first-folder/SKILL.md", "/path2/second-folder/SKILL.md"], [0 0]);
             fileReadFcn = @(~) sprintf("---\nname: same-name\ndescription: desc\n---\nBody");
             testCase.verifyError( ...
                 @() testCase.createRegistryWith(discoverFcn, fileReadFcn), ...
@@ -227,7 +317,7 @@ classdef tSkillRegistry < matlab.unittest.TestCase
         end
 
         function scan_nameMismatchesFolderName_usesFrontmatterName(testCase)
-            discoverFcn = @(~) "/path/wrong-folder/SKILL.md";
+            discoverFcn = @(~) deal("/path/wrong-folder/SKILL.md", 0);
             fileReadFcn = @(~) sprintf("---\nname: right-name\ndescription: desc\n---\nBody");
             reg = testCase.createRegistryWith(discoverFcn, fileReadFcn);
             testCase.verifyEqual(reg.Skills.Name, "right-name");
@@ -235,6 +325,8 @@ classdef tSkillRegistry < matlab.unittest.TestCase
         end
 
         function defaultDiscover_skillMdInRoot_errors(testCase)
+            % root/                 configured scan root
+            %   SKILL.md            invalid placement
             tmpDir = testCase.createTemporaryFolder();
             writelines(["---"; "name: root-skill"; "description: bad"; "---"; "Body"], ...
                 fullfile(tmpDir, "SKILL.md"));
@@ -244,6 +336,9 @@ classdef tSkillRegistry < matlab.unittest.TestCase
         end
 
         function defaultDiscover_mixedDepthsUnderSameParent_findsBoth(testCase)
+            % root/foo/
+            %   SKILL.md            name: foo
+            %   bar/SKILL.md        name: bar (independent nested skill)
             tmpDir = testCase.createTemporaryFolder();
             mkdir(fullfile(tmpDir, "foo"));
             mkdir(fullfile(tmpDir, "foo", "bar"));
@@ -252,49 +347,106 @@ classdef tSkillRegistry < matlab.unittest.TestCase
             writelines(["---"; "name: bar"; "description: depth two"; "---"; "Body"], ...
                 fullfile(tmpDir, "foo", "bar", "SKILL.md"));
             reg = aisdk.internal.SkillRegistry(tmpDir);
-            testCase.verifyEqual(numel(reg.Skills), 2);
-            testCase.verifyTrue(all(ismember(["foo", "bar"], [reg.Skills.Name])));
+            testCase.verifyEqual(sort([reg.Skills.Name]), ["bar", "foo"]);
+        end
+
+        function scan_withLowercaseDeclaration_followsFilesystemLookup(testCase)
+            % root/child/skill.md        name: child
+            % It declares a skill only if the filesystem resolves it as SKILL.md.
+            root = testCase.createTemporaryFolder();
+            child = fullfile(root, "child");
+            mkdir(child);
+            writelines(["---"; "name: child"; "description: desc"; "---"; "Child"], ...
+                fullfile(child, "skill.md"));
+            expectedCount = double(isfile(fullfile(child, "SKILL.md")));
+
+            registry = aisdk.internal.SkillRegistry(root);
+
+            testCase.verifyNumElements(registry.Skills, expectedCount);
+        end
+
+        function scan_withLowercaseNestedDeclaration_assignsResourcesUsingFilesystemLookup(testCase)
+            % root/parent/
+            %   SKILL.md                 name: parent
+            %   overview.md              always a parent resource
+            %   child/
+            %     skill.md               name: child, if recognised as SKILL.md
+            %     guide.md               owned by child only if it is a skill
+            root = testCase.createTemporaryFolder();
+            parent = fullfile(root, "parent");
+            child = fullfile(parent, "child");
+            mkdir(child);
+            writelines(["---"; "name: parent"; "description: desc"; "---"; "Parent"], ...
+                fullfile(parent, "SKILL.md"));
+            writelines(["---"; "name: child"; "description: desc"; "---"; "Child"], ...
+                fullfile(child, "skill.md"));
+            writelines("Overview", fullfile(parent, "overview.md"));
+            writelines("Guide", fullfile(child, "guide.md"));
+            childIsSkill = isfile(fullfile(child, "SKILL.md"));
+            resourcePaths = ["overview.md", "child/skill.md", "child/guide.md"];
+            expected = resourcePaths([true, ~childIsSkill, ~childIsSkill]);
+
+            registry = aisdk.internal.SkillRegistry(root);
+
+            parentSkill = registry.Skills([registry.Skills.Name] == "parent");
+            actual = keys(parentSkill.Resources);
+            % Resource membership matters, regardless of key-array orientation.
+            testCase.verifyEqual(sort(actual(:)), sort(expected(:)));
+        end
+
+        function scan_withNestedSkill_excludesItsSubtreeFromParentResources(testCase)
+            % root/matlab/
+            %   SKILL.md                    name: matlab
+            %   overview.md                 parent resource
+            %   signal/
+            %     SKILL.md                  name: signal
+            %     guide.md                  child resource
+            %     references/details.md     child resource
+            root = testCase.createTemporaryFolder();
+            parent = fullfile(root, "matlab");
+            child = fullfile(parent, "signal");
+            mkdir(fullfile(child, "references"));
+            writelines(["---"; "name: matlab"; "description: parent"; "---"; "Parent"], ...
+                fullfile(parent, "SKILL.md"));
+            writelines(["---"; "name: signal"; "description: child"; "---"; "Child"], ...
+                fullfile(child, "SKILL.md"));
+            writelines("Overview", fullfile(parent, "overview.md"));
+            writelines("Guide", fullfile(child, "guide.md"));
+            writelines("Details", fullfile(child, "references", "details.md"));
+
+            registry = aisdk.internal.SkillRegistry(root);
+
+            parentSkill = registry.Skills([registry.Skills.Name] == "matlab");
+            testCase.verifyEqual(keys(parentSkill.Resources), "overview.md");
         end
 
         %% Multiline frontmatter
 
-        function parseFrontmatter_foldedDescription_joinsWithSpace(testCase, FoldedIndicator)
-            discoverFcn = @(~) "/path/my-skill/SKILL.md";
-            fileReadFcn = @(~) sprintf("---\nname: my-skill\ndescription: %s\n  line one.\n  line two.\n---\nBody", FoldedIndicator);
-            reg = testCase.createRegistryWith(discoverFcn, fileReadFcn);
-            testCase.verifyEqual(reg.Skills(1).Description, "line one. line two.");
-        end
+        function parseFrontmatter_withMultilineQuotedDescription_decodesText(testCase)
+            % root/my-skill/SKILL.md contains:
+            % description: 'Use MATLAB''s
+            %   tools.'
+            % Decoded: Use MATLAB's tools.
+            root = testCase.createTemporaryFolder();
+            folder = fullfile(root, "my-skill");
+            mkdir(folder);
+            writelines(["---"; "name: my-skill"; "description: 'Use MATLAB''s"; "  tools.'"; "---"; "Body"], ...
+                fullfile(folder, "SKILL.md"));
 
-        function parseFrontmatter_literalDescription_joinsWithNewline(testCase, LiteralIndicator)
-            discoverFcn = @(~) "/path/my-skill/SKILL.md";
-            fileReadFcn = @(~) sprintf("---\nname: my-skill\ndescription: %s\n  line one.\n  line two.\n---\nBody", LiteralIndicator);
-            reg = testCase.createRegistryWith(discoverFcn, fileReadFcn);
-            testCase.verifyEqual(reg.Skills(1).Description, "line one." + newline + "line two.");
+            registry = aisdk.internal.SkillRegistry(root);
+
+            testCase.verifyEqual(registry.Skills.Description, "Use MATLAB's tools.");
         end
 
         function parseFrontmatter_inlineDescription_remainsSingleLine(testCase)
-            discoverFcn = @(~) "/path/my-skill/SKILL.md";
+            discoverFcn = @(~) deal("/path/my-skill/SKILL.md", 0);
             fileReadFcn = @(~) sprintf("---\nname: my-skill\ndescription: A short desc\n---\nBody");
             reg = testCase.createRegistryWith(discoverFcn, fileReadFcn);
             testCase.verifyEqual(reg.Skills(1).Description, "A short desc");
         end
 
-        function parseFrontmatter_foldedDescriptionFollowedByKey_stopsAtNextKey(testCase)
-            discoverFcn = @(~) "/path/my-skill/SKILL.md";
-            fileReadFcn = @(~) sprintf("---\nname: my-skill\ndescription: >\n  multi\n  line\nlicense: MIT\n---\nBody");
-            reg = testCase.createRegistryWith(discoverFcn, fileReadFcn);
-            testCase.verifyEqual(reg.Skills(1).Description, "multi line");
-        end
-
-        function parseFrontmatter_plainContinuation_joinsWithSpace(testCase)
-            discoverFcn = @(~) "/path/my-skill/SKILL.md";
-            fileReadFcn = @(~) sprintf("---\nname: my-skill\ndescription: This is a long\n  description that continues\n---\nBody");
-            reg = testCase.createRegistryWith(discoverFcn, fileReadFcn);
-            testCase.verifyEqual(reg.Skills(1).Description, "This is a long description that continues");
-        end
-
         function parseFrontmatter_nestedKeysAfterDescription_ignoredCleanly(testCase)
-            discoverFcn = @(~) "/path/my-skill/SKILL.md";
+            discoverFcn = @(~) deal("/path/my-skill/SKILL.md", 0);
             fileReadFcn = @(~) sprintf(join([ ...
                 "---", "name: my-skill", "description: A short description", ...
                 "license: https://example.com", "metadata:", "  author: MathWorks", ...
@@ -319,18 +471,17 @@ classdef tSkillRegistry < matlab.unittest.TestCase
         end
 
         function catalogText_literalDescription_rendersAsSingleLine(testCase)
-            discoverFcn = @(~) "/path/multi-skill/SKILL.md";
-            fileReadFcn = @(~) sprintf("---\nname: multi-skill\ndescription: |\n  Line one.\n  Line two.\n---\nBody");
+            discoverFcn = @(~) deal("/path/multi-skill/SKILL.md", 0);
+            fileReadFcn = @(~) sprintf("---\nname: multi-skill\ndescription: |\n  Line one.\n  Line two.\n\n  Triggers include pricing.\n---\nBody");
             reg = testCase.createRegistryWith(discoverFcn, fileReadFcn);
-            testCase.verifyThat(reg.CatalogText, ...
-                ~matlab.unittest.constraints.ContainsSubstring(newline + "Line two."));
-            testCase.verifySubstring(reg.CatalogText, "Line one. Line two.");
+            testCase.verifyEqual(reg.CatalogText, ...
+                "- multi-skill: Line one. Line two.  Triggers include pricing.");
         end
 
         %% Empty registry
 
         function scan_noSkillsDiscovered_hasEmptyCatalog(testCase)
-            discoverFcn = @(~) string.empty(1, 0);
+            discoverFcn = @(~) deal(string.empty(1, 0), zeros(1, 0));
             fileReadFcn = @(~) "";
             reg = testCase.createRegistryWith(discoverFcn, fileReadFcn);
             testCase.verifyEqual(reg.CatalogText, "");
@@ -338,7 +489,7 @@ classdef tSkillRegistry < matlab.unittest.TestCase
         end
 
         function loadSkillImpl_emptyRegistry_throwsSkillNotFound(testCase)
-            discoverFcn = @(~) string.empty(1, 0);
+            discoverFcn = @(~) deal(string.empty(1, 0), zeros(1, 0));
             fileReadFcn = @(~) "";
             reg = testCase.createRegistryWith(discoverFcn, fileReadFcn);
             testCase.verifyError( ...
@@ -382,6 +533,20 @@ classdef tSkillRegistry < matlab.unittest.TestCase
                 "aisdk:skills:ResourceNotFound");
         end
 
+        function buildFrontmatterException_withSourcePath_preservesPathAndReason(testCase)
+            registry = testCase.createRegistry();
+            skillPath = fullfile("skills", "bad-skill", "SKILL.md");
+            reason = "Unclosed quoted frontmatter value.";
+            original = MException("aisdk:skills:InvalidFrontmatter", "%s", reason);
+
+            actual = registry.buildFrontmatterException(original, skillPath);
+
+            testCase.verifySubstring(actual.message, skillPath);
+            testCase.verifySubstring(actual.message, reason);
+            testCase.verifyEqual(actual.identifier, original.identifier);
+            testCase.verifyEqual(actual.cause, {original});
+        end
+
         function buildResourceNotFoundMessage_manyResources_omitsResourceList(testCase)
             keys = "a.m" + (1:6);
             values = "content" + (1:6);
@@ -420,19 +585,44 @@ classdef tSkillRegistry < matlab.unittest.TestCase
 
         %% isStale / scan -- coherence
 
-        function isStale_lastModifiedUnchanged_returnsFalse(testCase)
-            fixedTimestamp = 100;
-            lastModFcn = @(~) fixedTimestamp;
-            reg = testCase.createRegistryWithLastMod(lastModFcn);
-            testCase.verifyFalse(reg.isStale());
+        function isStale_withUnchangedSnapshot_returnsFalse(testCase)
+            registry = testCase.createRegistryWithSnapshot();
+
+            testCase.verifyFalse(registry.isStale());
         end
 
-        function isStale_lastModifiedChanged_returnsTrue(testCase)
-            counter = containers.Map('KeyType', 'char', 'ValueType', 'double');
-            counter('n') = 0;
-            lastModFcn = @(~) testCase.advancingTimestamp(counter);
-            reg = testCase.createRegistryWithLastMod(lastModFcn);
-            testCase.verifyTrue(reg.isStale());
+        function isStale_withChangedMetadata_returnsTrue(testCase, ChangedMetadata)
+            [registry, state] = testCase.createRegistryWithSnapshot();
+            rows = ChangedMetadata.Rows;
+            state('value') = table(ChangedMetadata.Paths, logical(rows(:, 1)), rows(:, 2), rows(:, 3), ...
+                VariableNames=["Path", "IsDirectory", "Bytes", "Modified"]); %#ok<NASGU> Captured by SnapshotFcn.
+
+            testCase.verifyTrue(registry.isStale());
+        end
+
+        function scan_withMetadataChangedDuringRead_remainsStale(testCase)
+            % Synthetic skill tree: /path/my-skill/SKILL.md.
+            % Reading returns the old content, then changes its reported metadata.
+            % The next freshness check must detect that the loaded content may be old.
+            state = containers.Map({'snapshot'}, {table(10, VariableNames="Modified")});
+
+            registry = aisdk.internal.SkillRegistry(pwd, ...
+                DiscoverSkillsFcn=@(~) deal("/path/my-skill/SKILL.md", 0), ...
+                FileReadFcn=@(~) testCase.readSkillAndChangeSnapshot(state), ...
+                SnapshotFcn=@(~) state('snapshot'));
+
+            testCase.verifyTrue(registry.isStale());
+        end
+
+        function scan_afterSnapshotChange_updatesBaseline(testCase)
+            [registry, state] = testCase.createRegistryWithSnapshot();
+            snapshot = state('value');
+            snapshot.Modified(1) = 15;
+            state('value') = snapshot; %#ok<NASGU> Captured by SnapshotFcn.
+
+            registry.scan();
+
+            testCase.verifyFalse(registry.isStale());
         end
 
         function scan_afterStale_rebuildsSkills(testCase)
@@ -445,12 +635,12 @@ classdef tSkillRegistry < matlab.unittest.TestCase
                 sprintf('---\nname: skill-a\ndescription: A\n---\nBody A'), ...
                 sprintf('---\nname: skill-b\ndescription: B\n---\nBody B')});
             fileReadFcn = @(p) readMap(char(p));
-            timestampCounter = containers.Map('KeyType', 'char', 'ValueType', 'double');
-            timestampCounter('n') = 0;
-            lastModFcn = @(~) testCase.advancingTimestamp(timestampCounter);
+            snapshotCounter = containers.Map('KeyType', 'char', 'ValueType', 'double');
+            snapshotCounter('n') = 0;
+            snapshotFcn = @(~) testCase.advancingSnapshot(snapshotCounter);
 
             reg = aisdk.internal.SkillRegistry(pwd, ...
-                DiscoverSkillsFcn=discoverFcn, FileReadFcn=fileReadFcn, LastModifiedFcn=lastModFcn);
+                DiscoverSkillsFcn=discoverFcn, FileReadFcn=fileReadFcn, SnapshotFcn=snapshotFcn);
             testCase.verifyEqual(numel(reg.Skills), 1);
             testCase.verifyTrue(reg.isStale());
             reg.scan();
@@ -478,10 +668,10 @@ classdef tSkillRegistry < matlab.unittest.TestCase
 
     methods (Access = private)
         function reg = createRegistry(testCase) %#ok<MANU>
-            discoverFcn = @(~) "/path/valid-skill/SKILL.md";
+            discoverFcn = @(~) deal("/path/valid-skill/SKILL.md", 0);
             fileReadFcn = @(~) sprintf("---\nname: valid-skill\ndescription: A valid test skill\n---\nBody of valid-skill.");
             reg = aisdk.internal.SkillRegistry(pwd, ...
-                DiscoverSkillsFcn=discoverFcn, FileReadFcn=fileReadFcn, LastModifiedFcn=@(~) 1);
+                DiscoverSkillsFcn=discoverFcn, FileReadFcn=fileReadFcn, SnapshotFcn=@(~) table());
         end
 
         function reg = createRegistryWithManySkills(testCase, count)
@@ -490,12 +680,12 @@ classdef tSkillRegistry < matlab.unittest.TestCase
             contents = dictionary(paths, ...
                 "---" + newline + "name: " + names + newline + ...
                 "description: D" + newline + "---" + newline + "Body");
-            reg = testCase.createRegistryWith(@(~) paths, @(p) contents(string(p)));
+            reg = testCase.createRegistryWith(@(~) deal(paths, zeros(size(paths))), @(p) contents(string(p)));
         end
 
         function reg = createRegistryWith(testCase, discoverFcn, fileReadFcn) %#ok<INUSL>
             reg = aisdk.internal.SkillRegistry(pwd, ...
-                DiscoverSkillsFcn=discoverFcn, FileReadFcn=fileReadFcn, LastModifiedFcn=@(~) 1);
+                DiscoverSkillsFcn=discoverFcn, FileReadFcn=fileReadFcn, SnapshotFcn=@(~) table());
         end
 
         function reg = createRegistryWithResource(testCase)
@@ -513,25 +703,33 @@ classdef tSkillRegistry < matlab.unittest.TestCase
             reg = aisdk.internal.SkillRegistry(tmpDir);
         end
 
-        function reg = createRegistryWithLastMod(testCase, lastModFcn) %#ok<INUSL>
-            discoverFcn = @(~) "/path/skill/SKILL.md";
-            fileReadFcn = @(~) sprintf("---\nname: skill\ndescription: d\n---\nBody");
-            reg = aisdk.internal.SkillRegistry(pwd, ...
-                DiscoverSkillsFcn=discoverFcn, FileReadFcn=fileReadFcn, LastModifiedFcn=lastModFcn);
+        function content = readSkillAndChangeSnapshot(~, state)
+            content = "---" + newline + "name: my-skill" + newline + ...
+                "description: desc" + newline + "---" + newline + "Old body";
+            state('snapshot') = table(20, VariableNames="Modified"); %#ok<NASGU> Shared with SnapshotFcn.
         end
 
-        function skillPaths = discoverMoreOnRescan(~, counter)
+        function [registry, state] = createRegistryWithSnapshot(~)
+            baseline = table(["a"; "b"], [false; false], [1; 1], [10; 20], ...
+                VariableNames=["Path", "IsDirectory", "Bytes", "Modified"]);
+            state = containers.Map({'value'}, {baseline});
+            registry = aisdk.internal.SkillRegistry(pwd, ...
+                DiscoverSkillsFcn=@(~) deal(strings(1, 0), zeros(1, 0)), SnapshotFcn=@(~) state('value'));
+        end
+
+        function [skillPaths, skillDepths] = discoverMoreOnRescan(~, counter)
             counter('n') = counter('n') + 1;
             if counter('n') <= 1
                 skillPaths = "/path/skill-a/SKILL.md";
             else
                 skillPaths = ["/path/skill-a/SKILL.md", "/path/skill-b/SKILL.md"];
             end
+            skillDepths = zeros(size(skillPaths));
         end
 
-        function val = advancingTimestamp(~, counter)
+        function val = advancingSnapshot(~, counter)
             counter('n') = counter('n') + 1;
-            val = counter('n');
+            val = table(counter('n'), VariableNames="Modified");
         end
     end
 end

@@ -12,11 +12,11 @@ classdef SkillRegistry < handle
     properties (SetAccess = private)
         DiscoverSkillsFcn  = @aisdk.internal.SkillRegistry.defaultDiscoverSkills
         FileReadFcn        = @fileread
-        LastModifiedFcn    = @aisdk.internal.SkillRegistry.defaultLastModified
+        SnapshotFcn       = @aisdk.internal.SkillRegistry.defaultSnapshot
     end
 
     properties (Access = private)
-        LastScanned = []
+        LastSnapshot = []
     end
 
     properties (Constant, Access = private)
@@ -24,6 +24,7 @@ classdef SkillRegistry < handle
         %the list entirely rather than truncate it, so the model is never shown
         %a partial list it could mistake for the full set.
         MaxListedInError = 5
+        MaxFolderDepth = 6
     end
 
     methods
@@ -32,7 +33,7 @@ classdef SkillRegistry < handle
                 paths (1,:) string
                 nvp.DiscoverSkillsFcn = @aisdk.internal.SkillRegistry.defaultDiscoverSkills
                 nvp.FileReadFcn = @fileread
-                nvp.LastModifiedFcn = @aisdk.internal.SkillRegistry.defaultLastModified
+                nvp.SnapshotFcn = @aisdk.internal.SkillRegistry.defaultSnapshot
             end
             for index = 1:numel(paths)
                 path = paths(index);
@@ -49,22 +50,25 @@ classdef SkillRegistry < handle
             this.ScanPaths = paths;
             this.DiscoverSkillsFcn = nvp.DiscoverSkillsFcn;
             this.FileReadFcn = nvp.FileReadFcn;
-            this.LastModifiedFcn = nvp.LastModifiedFcn;
+            this.SnapshotFcn = nvp.SnapshotFcn;
             this.scan();
         end
 
         function tf = isStale(this)
         % Has the filesystem changed since last scan?
-            current = this.LastModifiedFcn(this.ScanPaths);
-            tf = ~isequal(current, this.LastScanned);
+            current = this.SnapshotFcn(this.ScanPaths);
+            tf = ~isequal(current, this.LastSnapshot);
         end
 
         function scan(this)
-        % Rebuilds all skills from disk and updates the timestamp.
-            skillPaths = this.DiscoverSkillsFcn(this.ScanPaths);
+        % Rebuild skills from disk and record the filesystem metadata baseline.
+            % Changes during discovery or reads must remain visible to isStale.
+            snapshot = this.SnapshotFcn(this.ScanPaths);
+            [skillPaths, skillDepths] = this.DiscoverSkillsFcn(this.ScanPaths);
             skills = aisdk.internal.Skill.empty(1, 0);
 
-            for skillPath = skillPaths
+            for index = 1:numel(skillPaths)
+                skillPath = skillPaths(index);
                 % Normalize Windows line endings (CRLF \r\n) to LF (\n).
                 content = replace(string(this.FileReadFcn(skillPath)), string(char([13 10])), newline);
                 % Strip BOM (U+FEFF).
@@ -79,13 +83,13 @@ classdef SkillRegistry < handle
                 end
 
                 body = this.extractBody(content);
-                resources = this.discoverResources(skillDir);
+                resources = this.discoverResources(skillDir, this.MaxFolderDepth - skillDepths(index));
                 skills(end+1) = aisdk.internal.Skill(name, description, skillPath, body, resources); %#ok<AGROW>
             end
 
             this.Skills = skills;
             this.buildCatalog();
-            this.LastScanned = this.LastModifiedFcn(this.ScanPaths);
+            this.LastSnapshot = snapshot;
         end
 
         function [content, resolvedName] = loadSkillImpl(this, name, resourcePath)
@@ -138,6 +142,13 @@ classdef SkillRegistry < handle
             end
         end
 
+        function contextual = buildFrontmatterException(~, original, skillPath)
+        % Preserve the parsing failure while identifying the file to correct.
+            contextual = MException(original.identifier, ...
+                "Invalid frontmatter in %s:\n%s", skillPath, original.message);
+            contextual = addCause(contextual, original);
+        end
+
         function msg = buildResourceNotFoundMessage(this, relativePath, skill)
             msg = aisdk.internal.MessageCatalog.getMessage( ...
                 "aisdk:tool:ResourceNotFound", relativePath, skill.Name);
@@ -161,32 +172,19 @@ classdef SkillRegistry < handle
             error("aisdk:skills:SkillNotFound", "%s", this.buildSkillNotFoundMessage(name));
         end
 
-        function resources = discoverResources(this, skillDir)
-        % Collects sibling files and one-level-deep subfolder contents as resources.
+        function resources = discoverResources(this, skillDir, remainingDepth)
+        % Resource paths share the configured root's depth budget with the skill.
             resources = dictionary;
-            for entry = dir(skillDir)'
-                % Skip dotfiles (.env) and dotfolders (.git, ., ..)
-                if startsWith(entry.name, ".")
-                    continue
-                end
-                fullPath = fullfile(skillDir, entry.name);
-                if ~entry.isdir
-                    % Sibling file (e.g. "example.m") — skip SKILL.md itself
-                    if ~strcmpi(entry.name, "SKILL.md")
-                        relKey = string(entry.name);
-                        content = string(this.FileReadFcn(fullPath));
-                        resources(relKey) = content;
-                    end
-                else
-                    % Subfolder (e.g. "references/") — include its files, no deeper
-                    for subEntry = dir(fullPath)'
-                        if ~subEntry.isdir && ~startsWith(subEntry.name, ".")
-                            subFullPath = fullfile(fullPath, subEntry.name);
-                            relKey = entry.name + "/" + subEntry.name;
-                            content = string(this.FileReadFcn(subFullPath));
-                            resources(relKey) = content;
-                        end
-                    end
+            % Nested skills own their entire subtree, but discovery still visits them.
+            entries = aisdk.internal.boundedFilesystemEntries(string(skillDir), remainingDepth, ...
+                StopAtFile="SKILL.md");
+            prefix = string(skillDir) + filesep;
+            for entry = entries(~[entries.isdir])'
+                fullPath = string(fullfile(entry.folder, entry.name));
+                relKey = replace(extractAfter(fullPath, strlength(prefix)), filesep, "/");
+                % The starting skill's own declaration is not a supporting resource.
+                if ~strcmpi(relKey, "SKILL.md")
+                    resources(relKey) = string(this.FileReadFcn(fullPath));
                 end
             end
         end
@@ -220,15 +218,22 @@ classdef SkillRegistry < handle
             name = "";
             description = "";
             i = 1;
-            while i <= numel(yamlLines)
-                line = yamlLines(i);
-                if startsWith(line, "name:")
-                    [name, i] = this.parseYAMLValue(yamlLines, i, "name:");
-                elseif startsWith(line, "description:")
-                    [description, i] = this.parseYAMLValue(yamlLines, i, "description:");
-                else
-                    i = i + 1;
+            try
+                while i <= numel(yamlLines)
+                    line = yamlLines(i);
+                    if startsWith(line, "name:")
+                        [name, i] = aisdk.internal.parseYAMLScalar(yamlLines, i, "name:");
+                    elseif startsWith(line, "description:")
+                        [description, i] = aisdk.internal.parseYAMLScalar(yamlLines, i, "description:");
+                    else
+                        i = i + 1;
+                    end
                 end
+            catch exception
+                if exception.identifier == "aisdk:skills:InvalidFrontmatter"
+                    throw(this.buildFrontmatterException(exception, skillPath));
+                end
+                rethrow(exception);
             end
 
             if name == ""
@@ -271,67 +276,35 @@ classdef SkillRegistry < handle
     end
 
     methods (Static, Access = private)
-        function skillPaths = defaultDiscoverSkills(paths)
-        % Finds SKILL.md files one or two levels below each search path.
+        function [skillPaths, skillDepths] = defaultDiscoverSkills(paths)
+        % Find skills within the shared folder-depth boundary.
             skillPaths = string.empty(1, 0);
+            skillDepths = zeros(1, 0);
             for path = paths
                 if isfile(fullfile(path, "SKILL.md"))
                     aisdk.internal.throwError("aisdk:skills:SkillInRootDirectory", path);
                 end
-                for entry = dir(path)'
-                    if ~entry.isdir || startsWith(entry.name, ".")
-                        continue
-                    end
-                    candidate = fullfile(path, entry.name, "SKILL.md");
+                [entries, folderDepths] = aisdk.internal.boundedFilesystemEntries(path, ...
+                    aisdk.internal.SkillRegistry.MaxFolderDepth);
+                folders = entries([entries.isdir]);
+                depths = folderDepths([entries.isdir]) + 1;
+                for index = 1:numel(folders)
+                    folder = folders(index);
+                    % Let the filesystem resolve the declaration's filename case.
+                    candidate = string(fullfile(folder.folder, folder.name, "SKILL.md"));
                     if isfile(candidate)
-                        skillPaths(end+1) = string(candidate); %#ok<AGROW>
-                    end
-                    % One level deeper (category folder pattern)
-                    for subEntry = dir(fullfile(path, entry.name))'
-                        if ~subEntry.isdir || startsWith(subEntry.name, ".")
-                            continue
-                        end
-                        candidate = fullfile(path, entry.name, subEntry.name, "SKILL.md");
-                        if isfile(candidate)
-                            skillPaths(end+1) = string(candidate); %#ok<AGROW>
-                        end
+                        skillPaths(end+1) = candidate; %#ok<AGROW>
+                        skillDepths(end+1) = depths(index); %#ok<AGROW>
                     end
                 end
             end
         end
 
-        function maxDatenum = defaultLastModified(paths)
-        % Recursive max datenum across all paths; used by hasUpdated.
-            maxDatenum = 0;
-            for path = paths
-                entries = dir(fullfile(path, '**'));
-                if ~isempty(entries)
-                    maxDatenum = max(maxDatenum, max([entries.datenum]));
-                end
-            end
+        function snapshot = defaultSnapshot(paths)
+        % Monitor within the same folder-depth limit as skills and resources.
+            snapshot = aisdk.internal.filesystemSnapshot(paths, ...
+                aisdk.internal.SkillRegistry.MaxFolderDepth);
         end
     end
 
-    methods (Access = private)
-        function [value, nextIdx] = parseYAMLValue(~, yamlLines, idx, key)
-        % Parses a YAML scalar value supporting folded (>), literal (|), and plain continuation.
-            raw = strtrim(extractAfter(yamlLines(idx), key));
-            if raw == "|" || raw == "|-"
-                joiner = newline;
-                parts = string.empty(1, 0);
-            elseif raw == ">" || raw == ">-"
-                joiner = " ";
-                parts = string.empty(1, 0);
-            else
-                joiner = " ";
-                parts = raw;
-            end
-            nextIdx = idx + 1;
-            while nextIdx <= numel(yamlLines) && startsWith(yamlLines(nextIdx), " ")
-                parts(end+1) = strtrim(yamlLines(nextIdx)); %#ok<AGROW>
-                nextIdx = nextIdx + 1;
-            end
-            value = join(parts, joiner);
-        end
-    end
 end

@@ -296,6 +296,8 @@ or `"my-skill-directory/mathematics-skills"`, depending on which skills you want
 When you specify the `SkillDirectories` property, the software also sets the [`Skills`](#skills) 
 property. Each subfolder that contains a `SKILL.md` file becomes an available skill.
 
+The software checks subfolders up to six levels deep. For example, the software finds a skill in `my-skill-directory/subfolder1/subfolder2/.../subfolder6/SKILL.md`.
+
 When you run an agent, the software adds the names and short descriptions of the available skills to the 
 system prompt. The agent can decide to load a skill into its message history. You can also choose to load
 a skill by using the [`loadSkill`](loadSkill.md) function.

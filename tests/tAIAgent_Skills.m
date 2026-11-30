@@ -135,7 +135,7 @@ classdef tAIAgent_Skills < matlab.unittest.TestCase
         end
 
         function skills_registryWithNoSkills_returnsEmptyColumn(testCase)
-            emptyDiscoverFcn = @(~) string.empty(1,0);
+            emptyDiscoverFcn = @(~) deal(string.empty(1,0), zeros(1, 0));
             tmpDir = testCase.createTemporaryFolder();
             reg = aisdk.internal.SkillRegistry(tmpDir, ...
                 DiscoverSkillsFcn=emptyDiscoverFcn);
@@ -294,6 +294,9 @@ classdef tAIAgent_Skills < matlab.unittest.TestCase
         end
 
         function loadSkill_withMismatchedFolderName_injectsRequestedResource(testCase)
+            % root/parent/skill-folder/
+            %   SKILL.md                    name: my-skill
+            %   references/guide.md
             root = testCase.createTemporaryFolder();
             testCase.writeSkillWithGuide(root, "parent/skill-folder", "my-skill", "guide content");
             agent = aisdk.AIAgent(MockClient(), SkillDirectories=root, DisplayMode="off");
@@ -303,6 +306,133 @@ classdef tAIAgent_Skills < matlab.unittest.TestCase
             results = testCase.getToolResults(agent);
             testCase.assertNumElements(results, 1);
             testCase.verifyEqual(results.Result, "guide content");
+        end
+
+        function loadSkill_withNestedSkillResource_recordsResourceContentInHistory(testCase)
+            % root/matlab/
+            %   SKILL.md                    name: matlab
+            %   signal/
+            %     SKILL.md                  name: signal
+            %     references/details.md
+            root = testCase.createTemporaryFolder();
+            parent = fullfile(root, "matlab");
+            child = fullfile(parent, "signal");
+            mkdir(fullfile(child, "references"));
+            writelines(["---"; "name: matlab"; "description: parent"; "---"; "Parent"], ...
+                fullfile(parent, "SKILL.md"));
+            writelines(["---"; "name: signal"; "description: child"; "---"; "Child"], ...
+                fullfile(child, "SKILL.md"));
+            resourceFile = fullfile(child, "references", "details.md");
+            writelines("Details", resourceFile);
+            expected = string(fileread(resourceFile));
+            agent = aisdk.AIAgent(MockClient(), SkillDirectories=root, DisplayMode="off");
+
+            agent.loadSkill("signal", "references/details.md");
+
+            results = testCase.getToolResults(agent);
+            testCase.assertNumElements(results, 1);
+            testCase.verifyEqual(results.Result, expected);
+        end
+
+        function loadSkill_withNestedSkillResourceRequestedFromParent_throwsResourceNotFound(testCase)
+            % root/matlab/
+            %   SKILL.md                    name: matlab
+            %   signal/
+            %     SKILL.md                  name: signal
+            %     guide.md                  belongs to signal, not matlab
+            root = testCase.createTemporaryFolder();
+            parent = fullfile(root, "matlab");
+            child = fullfile(parent, "signal");
+            mkdir(child);
+            writelines(["---"; "name: matlab"; "description: parent"; "---"; "Parent"], ...
+                fullfile(parent, "SKILL.md"));
+            writelines(["---"; "name: signal"; "description: child"; "---"; "Child"], ...
+                fullfile(child, "SKILL.md"));
+            writelines("Guide", fullfile(child, "guide.md"));
+            agent = aisdk.AIAgent(MockClient(), SkillDirectories=root, DisplayMode="off");
+
+            testCase.verifyError(@() agent.loadSkill("matlab", "signal/guide.md"), ...
+                "aisdk:skills:ResourceNotFound");
+        end
+
+        function loadSkill_withResourceAtDepthSix_loadsResourceContent(testCase)
+            % root/                               depth 0
+            %   category/skill-folder/            depth 2
+            %     SKILL.md                        name: my-skill
+            %     scripts/+module/+backgroundtask/templates/  depth 6
+            %       template.m
+            root = testCase.createTemporaryFolder();
+            skillFolder = fullfile(root, "category", "skill-folder");
+            folder = fullfile(skillFolder, "scripts", "+module", "+backgroundtask", "templates");
+            mkdir(folder);
+            writelines(["---"; "name: my-skill"; "description: desc"; "---"; "Body"], ...
+                fullfile(skillFolder, "SKILL.md"));
+            testCase.writeExactText(fullfile(folder, "template.m"), "Template content");
+            agent = aisdk.AIAgent(MockClient(), SkillDirectories=root, DisplayMode="off");
+
+            agent.loadSkill("my-skill", "scripts/+module/+backgroundtask/templates/template.m");
+
+            results = testCase.getToolResults(agent);
+            testCase.verifyEqual(results.Result, "Template content");
+        end
+
+        function loadSkill_withDetailedDisplay_printsResourceTextWithoutEscapes(testCase)
+            root = testCase.createTemporaryFolder();
+            content = "Use ""IRMonteCarlo""." + newline + "See the example.";
+            testCase.writeSkillWithGuide(root, "skill-folder", "my-skill", content);
+            agent = aisdk.AIAgent(MockClient(), SkillDirectories=root, DisplayMode="detailed"); %#ok<NASGU> Used by evalc.
+
+            output = evalc('agent.loadSkill("my-skill", "references/guide.md");');
+
+            testCase.verifySubstring(output, "[function return] " + content + newline);
+        end
+
+        function loadSkill_withUnknownSkill_reportsErrorAtCaller(testCase)
+            root = testCase.createTemporaryFolder();
+            skillFolder = fullfile(root, "my-skill");
+            mkdir(skillFolder);
+            writelines(["---"; "name: my-skill"; "description: desc"; "---"; "Body"], ...
+                fullfile(skillFolder, "SKILL.md"));
+            agent = aisdk.AIAgent(MockClient(), SkillDirectories=root, DisplayMode="off");
+
+            % Lookup errors must point to this caller rather than registry internals.
+            % The identifier stays the same even if the error points to the wrong location.
+            caught = MException.empty;
+            try
+                agent.loadSkill("unknown-skill");
+            catch exception
+                caught = exception;
+            end
+
+            testCase.assertNotEmpty(caught, "Expected a skill lookup error.");
+            testCase.verifyEqual(caught.identifier, 'aisdk:skills:SkillNotFound');
+            testCase.assertNotEmpty(caught.stack);
+            testCase.verifySubstring(caught.stack(1).name, ...
+                'loadSkill_withUnknownSkill_reportsErrorAtCaller');
+        end
+
+        function loadSkill_withUnexpectedScanError_preservesOriginatingFrame(testCase)
+            callbacks = containers.Map({'snapshot'}, {@() table()});
+            registry = aisdk.internal.SkillRegistry(pwd, ...
+                DiscoverSkillsFcn=@(~) deal(strings(1, 0), zeros(1, 0)), ...
+                SnapshotFcn=@(~) feval(callbacks('snapshot')));
+            agent = aisdk.AIAgent(MockClient(), DisplayMode="off");
+            agent.SkillRegistry = registry;
+            callbacks('snapshot') = @failToReadSnapshot; %#ok<NASGU> Handle captured by SnapshotFcn.
+
+            % Unexpected failures must retain their originating frame for diagnosis.
+            % The identifier stays the same even if the original failure location is lost.
+            caught = MException.empty;
+            try
+                agent.loadSkill("valid-skill");
+            catch exception
+                caught = exception;
+            end
+
+            testCase.assertNotEmpty(caught, "Expected the injected scan failure.");
+            testCase.verifyEqual(caught.identifier, 'test:scanFailure');
+            testCase.verifyTrue(any(contains(string({caught.stack.name}), ...
+                "failToReadSnapshot")));
         end
 
         function loadSkill_withResourcePath_recordsSkillNamePrefixedResourcePathInHistory(testCase)
@@ -320,6 +450,9 @@ classdef tAIAgent_Skills < matlab.unittest.TestCase
         end
 
         function loadSkill_withResourcePathAsSkillName_throwsSkillNotFound(testCase, ResourceIdentifier)
+            % root/parent/skill-folder/
+            %   SKILL.md                    name: my-skill
+            %   references/guide.md
             root = testCase.createTemporaryFolder();
             testCase.writeSkillWithGuide(root, "parent/skill-folder", "my-skill", "guide content");
             agent = aisdk.AIAgent(MockClient(), SkillDirectories=root, DisplayMode="off");
@@ -347,6 +480,11 @@ classdef tAIAgent_Skills < matlab.unittest.TestCase
         end
 
         function loadSkill_afterCurrentFolderChanges_loadsRegisteredResource(testCase)
+            % parent/
+            %   skills/skill-folder/
+            %     SKILL.md                  name: my-skill
+            %     references/guide.md
+            % Register relative to parent, then change to an unrelated folder.
             parent = testCase.createTemporaryFolder();
             root = fullfile(parent, "skills");
             testCase.writeSkillWithGuide(root, "skill-folder", "my-skill", "guide content");
@@ -363,14 +501,15 @@ classdef tAIAgent_Skills < matlab.unittest.TestCase
         end
 
         function loadSkill_withResourceAddedAfterConstruction_loadsResourceContent(testCase)
+            % root/skill-folder/
+            %   SKILL.md                    name: my-skill
+            %   references/
+            %     guide.md
+            %     added.md                  created after agent construction
             root = testCase.createTemporaryFolder();
             testCase.writeSkillWithGuide(root, "skill-folder", "my-skill", "guide content");
-            timestamp = containers.Map({'value'}, {1});
-            registry = aisdk.internal.SkillRegistry(root, LastModifiedFcn=@(~) timestamp('value'));
-            agent = aisdk.AIAgent(MockClient(), DisplayMode="off");
-            agent.SkillRegistry = registry;
+            agent = aisdk.AIAgent(MockClient(), SkillDirectories=root, DisplayMode="off");
             testCase.writeExactText(fullfile(root, "skill-folder", "references", "added.md"), "new guide");
-            timestamp('value') = 2; %#ok<NASGU> Handle captured by LastModifiedFcn.
 
             agent.loadSkill("my-skill", "references/added.md");
 
@@ -403,12 +542,12 @@ classdef tAIAgent_Skills < matlab.unittest.TestCase
                  sprintf("---\nname: skill-b\ndescription: Skill B\n---\nBody B")]);
             fileReadFcn = @(p) contents(string(p));
 
-            timestampCounter = containers.Map('KeyType', 'char', 'ValueType', 'double');
-            timestampCounter('n') = 0;
-            lastModFcn = @(~) testCase.advancingTimestamp(timestampCounter);
+            snapshotCounter = containers.Map('KeyType', 'char', 'ValueType', 'double');
+            snapshotCounter('n') = 0;
+            snapshotFcn = @(~) testCase.advancingSnapshot(snapshotCounter);
 
             reg = aisdk.internal.SkillRegistry(pwd, ...
-                DiscoverSkillsFcn=discoverFcn, FileReadFcn=fileReadFcn, LastModifiedFcn=lastModFcn);
+                DiscoverSkillsFcn=discoverFcn, FileReadFcn=fileReadFcn, SnapshotFcn=snapshotFcn);
 
             agent = aisdk.AIAgent(MockClient(), DisplayMode="off");
             agent.SkillRegistry = reg;
@@ -420,7 +559,7 @@ classdef tAIAgent_Skills < matlab.unittest.TestCase
         end
 
         function loadSkill_emptyRegistry_throwsSkillNotFound(testCase)
-            emptyDiscoverFcn = @(~) string.empty(1,0);
+            emptyDiscoverFcn = @(~) deal(string.empty(1,0), zeros(1, 0));
             tmpDir = testCase.createTemporaryFolder();
             reg = aisdk.internal.SkillRegistry(tmpDir, ...
                 DiscoverSkillsFcn=emptyDiscoverFcn);
@@ -544,10 +683,10 @@ classdef tAIAgent_Skills < matlab.unittest.TestCase
             callCount('n') = 0;
             discoverFcn = @(~) testCase.trackingDiscoverFcn(callCount);
             fileReadFcn = @(~) sprintf("---\nname: skill\ndescription: d\n---\nBody");
-            lastModFcn = @(~) 1;
+            snapshotFcn = @(~) table();
 
             reg = aisdk.internal.SkillRegistry(pwd, ...
-                DiscoverSkillsFcn=discoverFcn, FileReadFcn=fileReadFcn, LastModifiedFcn=lastModFcn);
+                DiscoverSkillsFcn=discoverFcn, FileReadFcn=fileReadFcn, SnapshotFcn=snapshotFcn);
 
             client = MockClient();
             client.GenerateOutputs = {
@@ -575,12 +714,12 @@ classdef tAIAgent_Skills < matlab.unittest.TestCase
                  sprintf("---\nname: skill-b\ndescription: Skill B\n---\nBody B")]);
             fileReadFcn = @(p) contents(string(p));
 
-            timestampCounter = containers.Map('KeyType', 'char', 'ValueType', 'double');
-            timestampCounter('n') = 0;
-            lastModFcn = @(~) testCase.advancingTimestamp(timestampCounter);
+            snapshotCounter = containers.Map('KeyType', 'char', 'ValueType', 'double');
+            snapshotCounter('n') = 0;
+            snapshotFcn = @(~) testCase.advancingSnapshot(snapshotCounter);
 
             reg = aisdk.internal.SkillRegistry(pwd, ...
-                DiscoverSkillsFcn=discoverFcn, FileReadFcn=fileReadFcn, LastModifiedFcn=lastModFcn);
+                DiscoverSkillsFcn=discoverFcn, FileReadFcn=fileReadFcn, SnapshotFcn=snapshotFcn);
 
             client = MockClient();
             client.GenerateOutputs = {
@@ -604,13 +743,13 @@ classdef tAIAgent_Skills < matlab.unittest.TestCase
                 sprintf("---\nname: my-skill\ndescription: A skill\n---\nBody"));
             fileReadFcn = @(p) contents(string(p));
 
-            timestampCounter = containers.Map('KeyType', 'char', 'ValueType', 'double');
-            timestampCounter('n') = 0;
-            lastModFcn = @(~) testCase.advancingTimestamp(timestampCounter);
+            snapshotCounter = containers.Map('KeyType', 'char', 'ValueType', 'double');
+            snapshotCounter('n') = 0;
+            snapshotFcn = @(~) testCase.advancingSnapshot(snapshotCounter);
 
             reg = aisdk.internal.SkillRegistry(pwd, ...
-                DiscoverSkillsFcn=@(~) "/path/my-skill/SKILL.md", ...
-                FileReadFcn=fileReadFcn, LastModifiedFcn=lastModFcn);
+                DiscoverSkillsFcn=@(~) deal("/path/my-skill/SKILL.md", 0), ...
+                FileReadFcn=fileReadFcn, SnapshotFcn=snapshotFcn);
 
             client = MockClient();
             client.GenerateOutputs = {
@@ -682,10 +821,10 @@ classdef tAIAgent_Skills < matlab.unittest.TestCase
             bodyA = sprintf("---\nname: valid-skill\ndescription: A valid skill for testing\n---\nThis is the body of the valid skill.\n\nUse this skill to do valid things.");
             bodyB = sprintf("---\nname: another-skill\ndescription: Another skill without references\n---\nBody of another skill.");
             contents = dictionary(paths, [string(bodyA), string(bodyB)]);
-            discoverFcn = @(~) paths;
+            discoverFcn = @(~) deal(paths, zeros(size(paths)));
             fileReadFcn = @(p) contents(string(p));
             reg = aisdk.internal.SkillRegistry(pwd, ...
-                DiscoverSkillsFcn=discoverFcn, FileReadFcn=fileReadFcn, LastModifiedFcn=@(~) 1);
+                DiscoverSkillsFcn=discoverFcn, FileReadFcn=fileReadFcn, SnapshotFcn=@(~) table());
         end
 
         function reg = createRegistryWithResource(testCase)
@@ -706,23 +845,29 @@ classdef tAIAgent_Skills < matlab.unittest.TestCase
             results = msgs([msgs.Role] == "tool");
         end
 
-        function skillPaths = discoverMoreOnRescan(~, counter)
+        function [skillPaths, skillDepths] = discoverMoreOnRescan(~, counter)
             counter('n') = counter('n') + 1;
             if counter('n') <= 1
                 skillPaths = "/path/skill-a/SKILL.md";
             else
                 skillPaths = ["/path/skill-a/SKILL.md", "/path/skill-b/SKILL.md"];
             end
+            skillDepths = zeros(size(skillPaths));
         end
 
-        function val = advancingTimestamp(~, counter)
+        function val = advancingSnapshot(~, counter)
             counter('n') = counter('n') + 1;
-            val = counter('n');
+            val = table(counter('n'), VariableNames="Modified");
         end
 
-        function skillPaths = trackingDiscoverFcn(~, counter)
+        function [skillPaths, skillDepths] = trackingDiscoverFcn(~, counter)
             counter('n') = counter('n') + 1;
             skillPaths = "/path/skill/SKILL.md";
+            skillDepths = 0;
         end
     end
+end
+
+function snapshot = failToReadSnapshot() %#ok<STOUT>
+    error("test:scanFailure", "Unexpected scan failure");
 end

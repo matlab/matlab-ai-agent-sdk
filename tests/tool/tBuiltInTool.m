@@ -36,10 +36,10 @@ classdef tBuiltInTool < matlab.unittest.TestCase
 
     methods (Access = private)
         function tool = createLoadSkillTool(~)
-            findFcn = @(~) "/path/skill/SKILL.md";
+            findFcn = @(~) deal("/path/skill/SKILL.md", 0);
             readFcn = @(~) sprintf("---\nname: skill\ndescription: d\n---\nBody");
             reg = aisdk.internal.SkillRegistry(pwd, ...
-                DiscoverSkillsFcn=findFcn, FileReadFcn=readFcn, LastModifiedFcn=@(~) 1);
+                DiscoverSkillsFcn=findFcn, FileReadFcn=readFcn, SnapshotFcn=@(~) table());
             tool = aisdk.tool.LoadSkillTool(reg);
         end
     end

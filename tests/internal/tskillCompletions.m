@@ -18,6 +18,9 @@ classdef tskillCompletions < matlab.unittest.TestCase
     methods (Test, TestTags = {'Unit'})
 
         function skillCompletions_withoutSkillName_returnsSkillNames(testCase)
+            % root/parent/skill-folder/
+            %   SKILL.md                    name: my-skill
+            %   references/guide.md
             root = testCase.createTemporaryFolder();
             skillDir = testCase.writeSkill(root, "my-skill", "parent/skill-folder");
             mkdir(fullfile(skillDir, "references"));
@@ -29,16 +32,29 @@ classdef tskillCompletions < matlab.unittest.TestCase
             testCase.verifyEqual(names, "my-skill");
         end
 
-        function skillCompletions_withSkillName_returnsRelativeResourcePaths(testCase)
+        function skillCompletions_withSkillName_returnsResourcesWithinDepthLimit(testCase)
+            % root/                               depth 0
+            %   parent/skill-folder/              depth 2
+            %     SKILL.md                        name: my-skill
+            %     references/                     depth 3
+            %       guide.md
+            %       monte-carlo/a/b/              depth 6
+            %         ir-monte-carlo.md
+            %         deeper/                     depth 7
+            %           excluded.md
             root = testCase.createTemporaryFolder();
             skillDir = testCase.writeSkill(root, "my-skill", "parent/skill-folder");
             mkdir(fullfile(skillDir, "references"));
             writelines("guide", fullfile(skillDir, "references", "guide.md"));
+            mkdir(fullfile(skillDir, "references", "monte-carlo", "a", "b", "deeper"));
+            writelines("nested guide", fullfile(skillDir, "references", "monte-carlo", "a", "b", "ir-monte-carlo.md"));
+            writelines("too deep", fullfile(skillDir, "references", "monte-carlo", "a", "b", "deeper", "excluded.md"));
             agent = aisdk.AIAgent(MockClient(), SkillDirectories=root);
 
             names = aisdk.internal.skillCompletions(agent, "my-skill");
 
-            testCase.verifyEqual(names, "references/guide.md");
+            testCase.verifyEqual(sort(names), ...
+                ["references/guide.md", "references/monte-carlo/a/b/ir-monte-carlo.md"]);
         end
 
         function skillWithoutSupportingFiles_contributesOnlyItsName(testCase)

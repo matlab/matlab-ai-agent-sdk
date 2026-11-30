@@ -264,7 +264,7 @@ classdef AIAgent < handle
                         tool = nvp.Tools.select(tc.Name);
                     catch ME
                         output = "Error: " + ME.message;
-                        this.print(displayMode,"[function return] " + string(jsonencode(output)));
+                        this.print(displayMode,"[function return] " + output);
                         this.Messages(end+1) = aisdk.LLMToolResultMessage( ...
                             string(output), ToolCallID=tc.ToolCallID, Name=tc.Name);
                         continue
@@ -340,12 +340,12 @@ classdef AIAgent < handle
                     catch ME
                         output = "Error: " + ME.message;
                     end
-                    this.print(displayMode,"[function return] " + string(jsonencode(output)));
                     if isstring(output) || ischar(output)
                         resultStr = string(output);
                     else
                         resultStr = jsonencode(output);
                     end
+                    this.print(displayMode,"[function return] " + resultStr);
                     this.Messages(end+1) = aisdk.LLMToolResultMessage(resultStr, ...
                         ToolCallID=tc.ToolCallID, Name=tc.Name);
                 end
@@ -391,15 +391,25 @@ classdef AIAgent < handle
                 resourcePath (1,1) string = ""
             end
 
-            if isempty(this.SkillRegistry)
-                aisdk.internal.throwError("aisdk:skills:NoSkillsConfigured");
-            end
+            try
+                if isempty(this.SkillRegistry)
+                    aisdk.internal.throwError("aisdk:skills:NoSkillsConfigured");
+                end
 
-            this.refreshSkillsIfStale();
-            if nargin == 3
-                [skillBody, recordedName] = this.SkillRegistry.loadSkillImpl(name, resourcePath);
-            else
-                [skillBody, recordedName] = this.SkillRegistry.loadSkillImpl(name);
+                this.refreshSkillsIfStale();
+                if nargin == 3
+                    [skillBody, recordedName] = this.SkillRegistry.loadSkillImpl(name, resourcePath);
+                else
+                    [skillBody, recordedName] = this.SkillRegistry.loadSkillImpl(name);
+                end
+            catch exception
+                % Expected lookup errors belong at the public call site.
+                if ismember(exception.identifier, ["aisdk:skills:SkillNotFound", ...
+                        "aisdk:skills:ResourceNotFound", "aisdk:skills:EmptyResourcePath", ...
+                        "aisdk:skills:NoSkillsConfigured"])
+                    throwAsCaller(exception);
+                end
+                rethrow(exception);
             end
             args = struct('name', char(recordedName));
             % Derived from the message count so repeated loads produce unique
@@ -409,7 +419,7 @@ classdef AIAgent < handle
             % carried by the tool call's arguments.
             callID = "skill_" + num2str(numel(this.Messages));
             this.print(this.DisplayMode, "[call function loadSkill with inputs " + jsonencode(args) + "]");
-            this.print(this.DisplayMode, "[function return] " + string(jsonencode(skillBody)));
+            this.print(this.DisplayMode, "[function return] " + skillBody);
             this.Messages(end+1) = aisdk.LLMToolCallMessage("loadSkill", ...
                 args, ToolCallID=callID);
             this.Messages(end+1) = aisdk.LLMToolResultMessage(skillBody, ...
