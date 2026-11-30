@@ -1,4 +1,4 @@
-classdef tExamples < matlab.unittest.TestCase
+classdef (TestTags = {'Deferred'}) tExamples < matlab.unittest.TestCase
 % Smoke level tests for the example .m files
 
 %   Copyright 2026 The MathWorks, Inc.
