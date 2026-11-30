@@ -137,22 +137,23 @@ classdef (Abstract) ClientBase < matlab.mixin.CustomDisplay
 
         function [functionsStruct, functionNames] = convertToolsWithNames(this, tools)
             %convertToolsWithNames Convert Tools to functionsStruct and extract names.
-            %   If tools is an array of aisdk.tool.LLMTool objects, convert
-            %   to a cell array of structs and return function names.
+            %   Encodes an array of aisdk.tool.LLMTool objects as a cell
+            %   array of structs and returns the tool names.
+            arguments
+                this
+                tools (1,:) aisdk.tool.LLMTool
+            end
             if isempty(tools)
                 functionsStruct = [];
                 functionNames = [];
-            elseif isa(tools, 'aisdk.tool.LLMTool')
-                numTools = numel(tools);
-                functionsStruct = cell(1, numTools);
-                functionNames = strings(1, numTools);
-                for i = 1:numTools
-                    functionsStruct{i} = this.encodeTool(tools(i));
-                    functionNames(i) = tools(i).Name;
-                end
-            else
-                functionsStruct = tools;
-                functionNames = [];
+                return
+            end
+            numTools = numel(tools);
+            functionsStruct = cell(1, numTools);
+            functionNames = strings(1, numTools);
+            for i = 1:numTools
+                functionsStruct{i} = this.encodeTool(tools(i));
+                functionNames(i) = tools(i).Name;
             end
         end
     end

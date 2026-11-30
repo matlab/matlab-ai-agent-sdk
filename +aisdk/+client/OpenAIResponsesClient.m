@@ -86,7 +86,7 @@ classdef OpenAIResponsesClient < aisdk.client.internal.OpenAIBase
             %   be a string or an array of aisdk.message.LLMMessage objects.
             %
             %   [TEXT, MESSAGES] = generate(__, Tools=TOOLS) specifies
-            %   tools as aisdk.tool.LLMTool objects or a pre-converted cell/struct.
+            %   tools as an array of aisdk.tool.LLMTool objects.
             %
             %   [TEXT, MESSAGES] = generate(__, ToolChoice=CHOICE) specifies
             %   the tool choice setting.
@@ -94,7 +94,7 @@ classdef OpenAIResponsesClient < aisdk.client.internal.OpenAIBase
             arguments
                 this                        (1,1) aisdk.client.OpenAIResponsesClient
                 messagesIn                        {aisdk.internal.mustBeMessagesInput}
-                nvp.Tools                         = []
+                nvp.Tools                   (1,:) aisdk.tool.LLMTool = aisdk.tool.LLMTool.empty(1,0)
                 nvp.ToolChoice              (1,:) = "auto"
                 nvp.Temperature                   {aisdk.internal.mustBeValidTemperature} = this.Temperature
                 nvp.TopP                          {aisdk.internal.mustBeValidProbability} = this.TopP

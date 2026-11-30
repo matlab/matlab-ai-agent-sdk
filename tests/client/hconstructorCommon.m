@@ -23,6 +23,13 @@ classdef (Abstract) hconstructorCommon < matlab.mock.TestCase
             "MaxNumTokensNonInteger", struct("prop", "MaxNumTokens", "value", 10.5, "errID", "MATLAB:validators:mustBeInteger"), ...
             "MaxNumTokensZero",       struct("prop", "MaxNumTokens", "value", 0,    "errID", "MATLAB:validators:mustBePositive"), ...
             "TimeOutZero",            struct("prop", "TimeOut",      "value", 0,    "errID", "MATLAB:validators:mustBePositive"));
+
+        NonLLMToolTools = struct( ...
+            "cellOfTools",    {{aisdk.LLMTool(@(x) x, Name="myTool", InputArguments=aisdk.LLMToolArgument("x"), OutputArguments=aisdk.LLMToolArgument("result"))}}, ...
+            "cellOfStructs",  {{struct("type", "function", "function", struct("name", "myTool", "parameters", struct()))}}, ...
+            "struct",         struct("name", "myTool"), ...
+            "functionHandle", @(x) x, ...
+            "string",         "myTool");
     end
 
     methods (Abstract)
@@ -64,4 +71,17 @@ classdef (Abstract) hconstructorCommon < matlab.mock.TestCase
         end
     end
 
+    methods (Test, TestTags = {'Unit'})
+        function generate_withToolsNotLLMTool_throwsUnableToConvert(testCase, NonLLMToolTools)
+            client = testCase.createClient("test-model");
+            client.sendRequestFcn = @failIfRequestSent;
+            testCase.verifyError(@() client.generate("hi", Tools=NonLLMToolTools), ...
+                "MATLAB:validation:UnableToConvert");
+        end
+    end
+
+end
+
+function response = failIfRequestSent(varargin) %#ok<STOUT>
+    error("test:requestSent", "Request was sent");
 end
