@@ -171,13 +171,11 @@ classdef (Abstract) hSystemOpenAICommon < matlab.unittest.TestCase
 
         function client = liveClient(testCase)
             %liveClient   Live client for the subclass's API.
-            %   Temperature is left at its default. Every case below is
-            %   either structural or pinned by its prompt or by
-            %   ToolChoice="required", so none of them needs narrowed
-            %   sampling, and leaving it unset keeps this helper usable
-            %   whatever ModelName becomes: a reasoning model would reject a
-            %   non-default value.
-            client = aisdk.LLMClient(testCase.Provider, testCase.ModelName);
+            %   Temperature is left at its default and ReasoningEffort is
+            %   "none", the only effort Chat Completions accepts with tools
+            %   on a reasoning model.
+            client = aisdk.LLMClient(testCase.Provider, ...
+                testCase.ModelName, ReasoningEffort="none");
         end
 
         function client = streamingClient(testCase, streamFcn)
@@ -185,7 +183,7 @@ classdef (Abstract) hSystemOpenAICommon < matlab.unittest.TestCase
             %   Both generate signatures accept StreamFcn, but AIAgent calls
             %   generate without one, so the callback belongs on the client.
             client = aisdk.LLMClient(testCase.Provider, testCase.ModelName, ...
-                StreamFcn=streamFcn);
+                StreamFcn=streamFcn, ReasoningEffort="none");
         end
 
         function verifyNonEmptyResponse(testCase, response)

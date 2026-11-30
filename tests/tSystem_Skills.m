@@ -4,7 +4,7 @@ classdef tSystem_Skills < matlab.unittest.TestCase
 %   Copyright 2026 The MathWorks, Inc.
 
     properties
-        Client = aisdk.LLMClient("openai", "gpt-4.1-mini", Temperature=0)
+        Client = aisdk.LLMClient("openai", "gpt-6-luna", ReasoningEffort="none")
     end
 
     properties (Constant, Access=private)

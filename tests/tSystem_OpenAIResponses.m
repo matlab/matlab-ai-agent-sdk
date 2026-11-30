@@ -5,42 +5,44 @@ classdef tSystem_OpenAIResponses < hSystemOpenAICommon
 
     properties (Constant)
         Provider = "openai-responses"
-        ModelName = "gpt-4.1"
+        ModelName = "gpt-6-luna"
         ClientClass = "aisdk.client.OpenAIResponsesClient"
         EndpointPath = "responses"
     end
 
     properties (Constant, Access=private)
-        %ReasoningModel   Reasoning model the case below runs against.
+        %ReasoningModel   Reasoning model the chained tool case runs against.
         %   Kept as a constant rather than written inline so that retargeting
         %   the case at a newer reasoning model is a one-line change.
-        ReasoningModel = "gpt-5.4-mini"
+        ReasoningModel = "gpt-6-luna"
+    end
+
+    properties (TestParameter)
+        Streaming = struct( ...
+            "nonStreaming", struct("streamArgs", {{}}), ...
+            "streaming", struct("streamArgs", {{"StreamFcn", @(~) []}}))
     end
 
     methods (Test, TestTags = {'System'})
 
-        %% The Responses API reaches a reasoning model and completes a tool loop
+        %% The Responses API runs a reasoning model through a chained tool loop
 
-        function run_withReasoningModelAndTools_completesToolLoop(testCase)
-            % The base's liveClient helper does not fit: this case needs a
-            % different model and ReasoningEffort on top of it.
+        function run_withReasoningModelAndChainedTools_completesToolLoop(testCase, Streaming)
             client = aisdk.LLMClient(testCase.Provider, testCase.ReasoningModel, ...
-                ReasoningEffort="low");
+                "ReasoningEffort", "low", Streaming.streamArgs{:});
             tool = aisdk.LLMTool(@addTwoNumbers, ApprovalRequest="never");
-            agent = aisdk.AIAgent(client, Tools=tool, DisplayMode="off");
+            agent = aisdk.AIAgent(client, ...
+                SystemPrompt="Use the provided tool for every addition, one addition per call.", ...
+                Tools=tool, DisplayMode="off");
 
-            % Nothing is tolerated here. If the provider stops serving this
-            % model the case fails with its message, and ReasoningModel above
-            % is the one line to change.
-            response = run(agent, "What is 17 + 25?", ToolChoice="required");
+            response = run(agent, "Compute (1234 + 5678) + 4321.");
 
+            % The second addition needs the first result, so the two calls
+            % arrive in separate turns of the tool loop.
             toolResults = testCase.verifyHasRole(agent.Messages, "tool");
-            testCase.assertNotEmpty(toolResults, "Tool was not called");
-            testCase.verifySubstring(toolResults(1).Result, "42");
-
-            % ToolChoice="required" pins the tool call and the assertion above
-            % pins its computed value, but the model's phrasing of the final
-            % answer is not deterministic, so that is only verified non-empty.
+            testCase.assertGreaterThanOrEqual(numel(toolResults), 2, ...
+                "Expected one tool call per addition");
+            testCase.verifySubstring(toolResults(end).Result, "11233");
             testCase.verifyNonEmptyResponse(response);
         end
     end

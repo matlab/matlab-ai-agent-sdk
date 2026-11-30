@@ -4,19 +4,19 @@ classdef tSystem < matlab.unittest.TestCase
 %   Copyright 2026 The MathWorks, Inc.
 
     properties
-        Client = aisdk.LLMClient("openai", "gpt-4.1-mini", Temperature=0)
+        Client = aisdk.LLMClient("openai", "gpt-6-luna", ReasoningEffort="none")
     end
 
     properties (TestParameter)
         Provider = struct( ...
-            "openai", struct("api", "openai", "model", "gpt-4.1-mini"), ...
+            "openai", struct("api", "openai", "model", "gpt-6-luna"), ...
             "ollama", struct("api", "ollama", "model", "qwen3:0.6b"))
         Streaming = struct( ...
             "nonStreaming", struct("streamArgs", {{}}), ...
             "streaming", struct("streamArgs", {{"StreamFcn", @(~) []}}))
         StreamingProvider = struct( ...
-            "chatCompletions", struct("api", "openai", "model", "gpt-4.1-mini"), ...
-            "responses", struct("api", "openai-responses", "model", "gpt-4.1-mini"), ...
+            "chatCompletions", struct("api", "openai", "model", "gpt-6-luna"), ...
+            "responses", struct("api", "openai-responses", "model", "gpt-6-luna"), ...
             "ollama", struct("api", "ollama", "model", "qwen3:0.6b"))
     end
 
@@ -84,7 +84,7 @@ classdef tSystem < matlab.unittest.TestCase
         %% SDK supports multiple LLM providers
 
         function LLMClient_withProvider_generatesResponse(testCase, Provider)
-            client = aisdk.LLMClient(Provider.api, Provider.model, Temperature=0);
+            client = aisdk.LLMClient(Provider.api, Provider.model);
 
             response = generate(client, "Say hello.");
 
@@ -491,7 +491,7 @@ classdef tSystem < matlab.unittest.TestCase
         %% Clients can be saved and reused
 
         function generate_afterSaveLoadAndSetAPIKey_returnsResponse(testCase)
-            client = aisdk.LLMClient("openai", "gpt-4.1-mini", Temperature=0);
+            client = aisdk.LLMClient("openai", "gpt-6-luna");
             file = [tempname, '.mat'];
             addTeardown(testCase, @() delete(file));
             save(file, "client");
@@ -518,7 +518,7 @@ classdef tSystem < matlab.unittest.TestCase
         end
 
         function generate_afterCall_infoStructContainsTokenFields(testCase, Provider, Streaming)
-            client = aisdk.LLMClient(Provider.api, Provider.model, "Temperature", 0, ...
+            client = aisdk.LLMClient(Provider.api, Provider.model, ...
                 Streaming.streamArgs{:});
             [~, ~, info] = generate(client, "Say hello.");
 
@@ -550,7 +550,7 @@ classdef tSystem < matlab.unittest.TestCase
         %% SDK traces tool calls in message history
 
         function run_afterToolUse_tracksCallAndArguments(testCase, Streaming)
-            client = aisdk.LLMClient("openai", "gpt-4.1-mini", "Temperature", 0, ...
+            client = aisdk.LLMClient("openai", "gpt-6-luna", "ReasoningEffort", "none", ...
                 Streaming.streamArgs{:});
             tool = aisdk.LLMTool(@addTwoNumbers, ApprovalRequest="never");
             agent = aisdk.AIAgent(client, Tools=tool, DisplayMode = "off");

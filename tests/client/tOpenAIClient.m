@@ -37,6 +37,29 @@ classdef tOpenAIClient < hOpenAIClientCommon
             client = testCase.createClient("gpt-4o", ChatCompletionsCustom.prop, ChatCompletionsCustom.value);
             testCase.verifyEqual(client.(ChatCompletionsCustom.prop), ChatCompletionsCustom.value);
         end
+
+        function generate_withChatCompletionsOnlyControls_encodesThemInRequestBody(testCase)
+            client = testCase.createClient("gpt-4o", APIKey="fake-key", ...
+                BaseURL="https://example.invalid/v1", StopSequences="STOP", ...
+                PresencePenalty=0.1, FrequencyPenalty=0.1);
+            body = "";
+            client.sendRequestFcn = @(varargin) ...
+                aisdk.client.internal.sendRequest(varargin{:}, @captureBody);
+
+            generate(client, "Say hello.", NumCompletions=2, Seed=42);
+
+            testCase.verifySubstring(body, '"stop":"STOP"');
+            testCase.verifySubstring(body, '"presence_penalty":0.1');
+            testCase.verifySubstring(body, '"frequency_penalty":0.1');
+            testCase.verifySubstring(body, '"n":2');
+            testCase.verifySubstring(body, '"seed":42');
+
+            function response = captureBody(request, endpoint, ~, ~)
+                completed = complete(request, matlab.net.URI(endpoint));
+                body = string(char(completed.Body.Payload'));
+                response = testCase.textResponse("Hello.");
+            end
+        end
     end
 
     methods (Test, TestTags = {'Unit'})

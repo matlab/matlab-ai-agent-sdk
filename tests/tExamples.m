@@ -147,7 +147,7 @@ classdef tExamples < matlab.unittest.TestCase
             % The example expects the MCP server and the model to be given.
             mcpServer = "mock-math-server"; %#ok<NASGU>
             api = "openai"; %#ok<NASGU>
-            model = "gpt-4.1-mini"; %#ok<NASGU>
+            model = "gpt-6-luna"; %#ok<NASGU>
 
             evalc("CallMCPClientUsingAIAgent");
         end
