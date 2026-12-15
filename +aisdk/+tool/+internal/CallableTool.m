@@ -31,14 +31,28 @@ classdef CallableTool < aisdk.tool.LLMTool
 
     methods (Static, Access = protected)
         function str = argumentsToSchema(args)
-        %argumentsToSchema Convert LLMToolArgument array to JSON Schema struct.
+            %argumentsToSchema Build a JSON object schema from tool argument definitions.
+            % Example: a numeric vector has type="array" and items.type="number".
             str = struct();
             str.type = "object";
             params = struct();
             requiredParams = strings(1,0);
             for i = 1:numel(args)
                 thisDescription = struct();
-                if strlength(args(i).DataType) > 0
+                arraySize = args(i).Size;
+                isArray = ~isempty(arraySize) && ~isequal(arraySize,[1 1]);
+                if isArray
+                    thisDescription.type = "array";
+                    if strlength(args(i).DataType) > 0
+                        thisDescription.items = struct("type",args(i).DataType);
+                    end
+                    % NaN marks a variable dimension; only fixed lengths get bounds.
+                    if allfinite(arraySize)
+                        count = prod(arraySize);
+                        thisDescription.minItems = count;
+                        thisDescription.maxItems = count;
+                    end
+                elseif strlength(args(i).DataType) > 0
                     thisDescription.type = args(i).DataType;
                 end
                 if strlength(args(i).Description) > 0

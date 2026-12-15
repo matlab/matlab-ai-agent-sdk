@@ -196,6 +196,30 @@ classdef tAIAgent < matlab.unittest.TestCase
             testCase.verifySubstring(toolResults(1).Result, "something went wrong");
         end
 
+        function invalidArrayArgument_returnsActionableToolResult(testCase)
+            arg = aisdk.LLMToolArgument("values",DataType="number",Size=[1 NaN]);
+            tool = aisdk.LLMTool(@(values) values,Name="vector", ...
+                InputArguments=arg,OutputArguments=aisdk.LLMToolArgument("result"), ...
+                ApprovalRequest="never");
+            client = MockClient();
+            client.GenerateOutputs = {
+                {"",aisdk.LLMToolCallMessage("vector", ...
+                    struct("values",[1 2;3 4]),ToolCallID="call_1"), ...
+                    struct("Tokens",struct("NumInputTokens",1,"NumOutputTokens",1, ...
+                    "NumTotalTokens",2,"NumCachedInputTokens",0))}
+                {"done",aisdk.LLMTextMessage("done",Role="assistant"), ...
+                    struct("Tokens",struct("NumInputTokens",1,"NumOutputTokens",1, ...
+                    "NumTotalTokens",2,"NumCachedInputTokens",0))}
+            };
+            agent = aisdk.AIAgent(client,Tools=tool,DisplayMode="detailed");
+            displayed = evalc('agent.run("Try the vector tool");');
+            toolResults = agent.Messages([agent.Messages.Role] == "tool");
+            expected = "Error: " + aisdk.internal.MessageCatalog.getMessage( ...
+                "aisdk:invalidArrayArgument","values");
+            testCase.verifyEqual(toolResults(1).Result,expected);
+            testCase.verifySubstring(displayed,expected);
+        end
+
     end
 
     methods (Test, TestTags = {'Unit'})

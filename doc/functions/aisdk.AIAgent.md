@@ -120,8 +120,8 @@ Agent workspace, specified as a structure.
 
 Instead of providing data to an LLM directly, you can store the data in the agent
 workspace and configure tools to read and write to parts of the agent workspace. For
-example, use this for large amounts of data, or data types that cannot be converted to
-JSON data types, such as complex numbers, arrays, or custom classes.
+example, use this for large amounts of data, matrices, or data types that cannot be converted to
+JSON data types, such as complex numbers or custom classes.
 
 To configure a tool to operate on the agent workspace, set the
 `Workspace` property of the tool to `"agent"`. The

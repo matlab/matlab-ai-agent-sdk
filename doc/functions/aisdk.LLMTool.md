@@ -111,6 +111,7 @@ tool =
         Description: "Add two numbers with a twist"
         Annotations: [1×1 struct]
 ```
+
 ### Create Tool From MCP Server
 <a id="create-tool-from-mcp-server"></a>
 
@@ -387,7 +388,9 @@ does not send to the LLM. For example:
 - Large amounts of data.
 
 - Data types that cannot be converted to JSON data types, such as complex
-numbers, arrays, or specialized objects, including custom objects.
+numbers or custom objects.
+
+- Matrices.
 
 To configure a tool to operate on the agent workspace, set the
 `Workspace` property of the tool to `"agent"`. The
@@ -433,6 +436,8 @@ LLM tool, returned as a [`LocalLLMTool`](LocalLLMTool.md) object, an [`MCPTool`]
 ### Argument Type Detection
 <a id="argument-type-detection"></a>
 
+#### Data Type
+
 If you provide an example set of input or output arguments by using a structure, then
 the software converts the example structures into `aisdk.LLMToolArgument` objects.
 The JSON data type of the `aisdk.LLMToolArgument` object depends on the field
@@ -440,15 +445,22 @@ values of the example structure:
 
 | Input Data Type | JSON Data Type | Example |
 | --- | --- | --- |
-| real-valued scalar integer | `"integer"` | `struct(x=3)` |
-| real-valued scalar | `"number"` | `struct(x=3.14)` |
-| logical scalar | `"boolean"` | `struct(tf=true)` |
-| string scalar or character vector | `"string"` | `struct(str="hello")`,`struct(str='hi')` |
+| integer | `"integer"` | `struct(x=int32(3))` |
+| double or single | `"number"` | `struct(x=3)`, `struct(x=single(3.14))` |
+| logical | `"boolean"` | `struct(tf=true)` |
+| string or char | `"string"` | `struct(str="hello")`, `struct(str='hi')` |
 
-To use other data types, including non-scalar inputs, complex numbers, and specialized
+To use other data types, including complex numbers, and specialized
 objects including custom objects, add the data to the agent workspace and configure the tool
 to work with the agent workspace. For more information, see [`Configure Tool to Use Agent Workspace`](#configure-tool-to-use-agent-workspace).
 
+#### Data Size
+
+Tool arguments can be scalars or 1-D arrays.
+
+If you provide an example argument as an array, such as `InputArguments = struct(x=[1 2 3])`, the resulting tool accepts 1-D arrays of arbitrary length. To specify an input array of fixed length, use the `Size` name-value argument.
+
+To use matrices, higher-dimensional arrays, or large 1-D arrays, use the agent workspace instead.
 
 ## Version History
 
@@ -466,4 +478,3 @@ to work with the agent workspace. For more information, see [`Configure Tool to 
 [`aisdk.AIAgent`](aisdk.AIAgent.md) | [`aisdk.LLMClient`](aisdk.LLMClient.md) | [`LocalLLMTool`](LocalLLMTool.md) | [`MCPTool`](MCPTool.md) | [`select`](select.md) | [`evaluate`](evaluate.md)
 
 *Copyright 2026 The MathWorks, Inc.*
-

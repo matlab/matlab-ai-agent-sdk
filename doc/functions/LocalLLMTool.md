@@ -133,7 +133,9 @@ Specifying data in the agent workspace lets tools work on:
 - Large amounts of data.
 
 - Data types that cannot be converted to JSON data types, such as complex
-numbers, arrays, or specialized objects, including custom objects.
+numbers or specialized objects, including custom objects.
+
+- Matrices.
 
 To configure a tool to operate on the agent workspace, set the
 `Workspace` property of the tool to `"agent"`. The

@@ -12,7 +12,6 @@ function [observation, workspace] = configureCTLE(workspace, nvp)
         nvp.ACGain (1,:) double = []              % AC gain = gain AT THE PEAK (peaking frequency) in dB, i.e. the maximum gain, NOT the high-frequency asymptote. Equals DCGain+PeakingGain. Use when the prompt gives an absolute AC/peak gain. Default=0
         nvp.PeakingFrequency (1,:) double = []    % Peaking frequency in Hz, scalar or vector. Default=5e9
         nvp.PeakingGain (1,:) double = []         % Peaking gain = boost ABOVE DC in dB (RELATIVE, = ACGain-DCGain), not an absolute peak value. Use when the prompt says "peaking"/"boost". e.g. [0 1 2 3 4 5 6 7 8]. Default=0:8
-        nvp.GPZ (:,:) double = []                 % Gain-pole-zero matrix [G,P1,Z1,P2,...], rows=configs. Default=9x4 matrix
         nvp.ConfigSelect double = []        % Zero-based index selecting CTLE config (requires Mode=1). Default=0
         nvp.Mode double = []                % 0=Off, 1=Fixed, 2=Adapt. Omit to use default (Adapt). Only set if prompt specifies a mode.
     end
@@ -66,9 +65,6 @@ function [observation, workspace] = configureCTLE(workspace, nvp)
     end
     if ~isempty(nvp.PeakingGain)
         obj.PeakingGain = nvp.PeakingGain;
-    end
-    if ~isempty(nvp.GPZ)
-        obj.GPZ = nvp.GPZ;
     end
     if ~isempty(nvp.Mode)
         obj.Mode = nvp.Mode;

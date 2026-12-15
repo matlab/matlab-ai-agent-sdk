@@ -1,6 +1,6 @@
 # Optimize SerDes Equalization with AI Agents
 
-This example compares a flat agent with a taskmaster router over the same SerDes workflow. The flat agent sees the graph's 14 tools at once and decides their order. The taskmaster gives four specialized agents different roles; its router selects a target node, and the graph runs that node and its prerequisites. Both demos aim to optimize equalization and produce a statistical eye diagram.
+This example compares a flat agent with a taskmaster router over the same SerDes workflow. The flat agent sees the graph's 15 tools at once and decides their order. The taskmaster gives four specialized agents different roles; its router selects a target node, and the graph runs that node and its prerequisites. Both demos aim to optimize equalization and produce a statistical eye diagram.
 
 **SerDes** (Serializer/Deserializer) links are high-speed interconnects used by interfaces such as PCIe, USB, Ethernet, and DDR. At multi-gigabit data rates, the channel distorts signals, so designers use equalization (CTLE, FFE, DFE) to compensate for loss. This workflow configures a channel, runs signal-integrity analysis, optimizes equalizer parameters, and checks the resulting eye diagram. For background, see [Surrogate Optimization and Scripting for SerDes System Design](https://www.mathworks.com/help/serdes/ug/surrogate-optimization-and-scripting-for-serdes-system-design.html).
 
@@ -26,12 +26,12 @@ The flat agent chooses its own tool sequence. The taskmaster routes to the last 
 
 ## Tools
 
-The `tools/` folder has 19 tool functions:
+The `tools/` folder has 20 tool functions:
 
 | Purpose | Tools |
 | --- | --- |
 | System setup | `createSerdesSystem`, `configureChannel`, `configureAnalogModel` |
-| Equalization | `configureCTLE`, `configureFFE`, `configureDFECDR`, `configureVGA` |
+| Equalization | `configureCTLE`, `configureCTLEFromGPZ`, `configureFFE`, `configureDFECDR`, `configureVGA` |
 | Analysis | `runAnalysis`, `getAnalysisResults`, `generateStimulus`, `equalizeWaveform`, `measureWaveform` |
 | Optimization | `sweepParameter`, `optimizeWithGA` |
 | Visualization | `plotSerdesResults`, `plotSweepResults` |

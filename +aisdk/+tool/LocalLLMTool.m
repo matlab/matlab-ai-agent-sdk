@@ -79,6 +79,17 @@ classdef LocalLLMTool < aisdk.tool.internal.CallableTool
                 this.Description = metaData.Description;
             end
 
+            % Explicit LLMTool(...,InputArguments) bypasses shape detection from the arguments block; but we still want to reject unsupported declarations.
+            if hasMetaData && isfield(NVPairs, "InputArguments")
+                declaredInputs = metaData.Signature.Inputs;
+                if this.Workspace == "agent" && ~isempty(declaredInputs)
+                    declaredInputs = declaredInputs(2:end);
+                end
+                for iInput = 1:numel(declaredInputs)
+                    aisdk.tool.internal.validatedDeclarationShape(declaredInputs(iInput));
+                end
+            end
+
             if isfield(NVPairs, "InputArguments") && isa(NVPairs.InputArguments, "aisdk.LLMToolArgument")
                 this.InputArguments = NVPairs.InputArguments;
             elseif isfield(NVPairs, "InputArguments") && isstruct(NVPairs.InputArguments)
@@ -92,7 +103,7 @@ classdef LocalLLMTool < aisdk.tool.internal.CallableTool
                 if ~isempty(inputNames) && any(inputNames == "varargin")
                     aisdk.internal.throwError("aisdk:vararginInInputs");
                 end
-                this.InputArguments = aisdk.tool.LocalLLMTool.getParamsFromSignature(inputs);
+                this.InputArguments = aisdk.tool.LocalLLMTool.getParamsFromSignature(inputs, InferShape=true);
             else
                 aisdk.internal.throwError("aisdk:cannotInferInputArguments");
             end
@@ -209,6 +220,9 @@ classdef LocalLLMTool < aisdk.tool.internal.CallableTool
         end
 
         function argsOut = processArguments(this, argsIn)
+            % Use InputArguments to turn named values in argsIn into positional and name-value call arguments.
+            % Positional x and name-value mode turn argsIn=struct(x=2,mode="fast")
+            % into {2,"mode","fast"}.
             argsOut = cell(0,0);
             for iArg = 1:numel(this.InputArguments)
                 iInput = this.InputArguments(iArg);
@@ -218,11 +232,12 @@ classdef LocalLLMTool < aisdk.tool.internal.CallableTool
                     end
                     continue
                 end
+                value = aisdk.tool.LocalLLMTool.convertArrayArgument(iInput,argsIn.(iInput.Name));
                 if ~iInput.NameValue
-                    argsOut{end + 1} = argsIn.(iInput.Name); %#ok<*AGROW>
+                    argsOut{end + 1} = value; %#ok<*AGROW>
                 else
                     argsOut{end + 1} = iInput.Name;
-                    argsOut{end + 1} = argsIn.(iInput.Name);
+                    argsOut{end + 1} = value;
                 end
             end
         end
@@ -239,7 +254,13 @@ classdef LocalLLMTool < aisdk.tool.internal.CallableTool
             end
         end
 
-        function params = getParamsFromSignature(signature)
+        function params = getParamsFromSignature(signature, options)
+            % Build argument definitions from function metadata, optionally inferring vector shapes.
+            % Example: values (:,1) double defines a numeric column of any length.
+            arguments
+                signature
+                options.InferShape(1,1) logical = false
+            end
             if isempty(signature)
                 params = aisdk.LLMToolArgument.empty(1,0);
                 return
@@ -252,31 +273,44 @@ classdef LocalLLMTool < aisdk.tool.internal.CallableTool
                 return
             end
             for iSig = 1:numel(signature)
-                param = signature(iSig);
-                args = {param.Identifier.Name, ...
-                    "Description", param.Description, ...
-                    "NameValue", param.NameValue, ...
-                    "Required", param.Required};
-                if ~isempty(param.Validation) && ~isempty(param.Validation.Class)
-                    args{end+1} = "DataType";
-                    args{end+1} = aisdk.tool.LocalLLMTool.matlabTypeToJsonSchema( ...
-                        param.Validation.Class.Name);
-                end
-                params(iSig) = aisdk.LLMToolArgument(args{:}); %#ok<AGROW>
+                params(iSig) = aisdk.tool.internal.toolArgumentFromDeclaration( ...
+                    signature(iSig),InferShape=options.InferShape);
             end
         end
 
-        function jsonType = matlabTypeToJsonSchema(matlabType)
-            switch matlabType
-                case {"double","single","int8","int16","int32","int64", ...
-                        "uint8","uint16","uint32","uint64"}
-                    jsonType = "number";
-                case "logical"
-                    jsonType = "boolean";
-                case {"string","char"}
-                    jsonType = "string";
-                otherwise
-                    aisdk.internal.throwError("aisdk:unsupportedMATLABType", matlabType);
+        function value = convertArrayArgument(argument,value)
+            % Convert decoded array input to the declared MATLAB vector representation.
+            % Example: decoded [1;2] becomes [1 2] for a row-vector argument.
+            if isempty(argument.Size) || isequal(argument.Size,[1 1])
+                return
+            end
+            % Do not flatten matrices or ragged JSON arrays into a vector.
+            % Empty arrays and singletons still use the argument's orientation.
+            if ~isvector(value) && ~isempty(value)
+                aisdk.internal.throwError("aisdk:invalidArrayArgument",argument.Name);
+            end
+            if isstruct(value) || (iscell(value) && ~iscellstr(value))
+                aisdk.internal.throwError("aisdk:invalidArrayArgument",argument.Name);
+            end
+            % Decoded text lists become MATLAB string arrays.
+            if iscellstr(value)
+                value = string(value);
+            end
+            if argument.DataType == "string" && ischar(value) && ~isempty(value)
+                value = string(value);
+            end
+            if isempty(value)
+                if argument.DataType == "boolean"
+                    value = false(1,0);
+                elseif argument.DataType == "string"
+                    value = strings(1,0);
+                end
+            end
+            % Size guides orientation; MATLAB handles length/type restrictions.
+            if argument.Size(1) == 1
+                value = reshape(value,1,[]);
+            else
+                value = reshape(value,[],1);
             end
         end
 

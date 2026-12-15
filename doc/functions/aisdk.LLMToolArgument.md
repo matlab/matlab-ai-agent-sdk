@@ -42,7 +42,7 @@ scalar structure
 Example argument, specified as a scalar structure.
 
 The software uses the field name as the argument name. The software automatically
-determines the data type from the field value.
+determines the data type and shape (scalar or 1-D array) from the field value.
 
 If `exampleArgument` has more than one field, then the software
 creates an array of `aisdk.LLMToolArgument` objects, one for each field of
@@ -71,7 +71,7 @@ argument description to `"Input value"`.
 
 These properties can be set using name-value arguments.
 
-[`Description`](#description) | [`DataType`](#datatype) | [`Required`](#required) | [`NameValue`](#namevalue)
+[`Description`](#description) | [`DataType`](#datatype) | [`Size`](#size) | [`Required`](#required) | [`NameValue`](#namevalue)
 ## Properties
 <a id="properties"></a>
 ### `Name` — Argument name
@@ -105,11 +105,23 @@ JSON schema data type, specified as `""`,
 `"string"`, `"number"`,
 `"integer"`, or `"boolean"`.
 
-To use other data types, including non-scalar inputs, complex numbers, and
-specialized objects including custom objects, add the data to the agent workspace and
-configure the tool to work with the agent workspace. For more information, see [`aisdk.AIAgent`](aisdk.AIAgent.md).
+`DataType` describes a scalar, or the elements of an array when `Size`
+specifies a vector.
 
 Data Types: `string`
+
+### `Size` — Argument size
+
+row vector of integers
+
+Argument size, specified as a row vector of integers.
+
+Specify the argument size if the argument is a vector:
+- `[1 N]` — Row vector with `N` elements.
+- `[1 NaN]` — Row vector of variable length.
+- `[N 1]` — Column vector with `N` elements.
+- `[NaN 1]` — Column vector of variable length.
+
 ### `Required` — Argument is required
 <a id="required"></a>
 
@@ -181,26 +193,39 @@ x =
        Required: 1
       NameValue: 0
 ```
+
+
 ## Algorithms
 <a id="algorithms"></a>
 ### Argument Type Detection
 <a id="argument-type-detection"></a>
 
+#### Data Type
+
 If you provide an example set of input or output arguments by using a structure, then
-the software automatically detects the data type of the input arguments. The JSON data type
-of the `aisdk.LLMToolArgument` object depends on the field values of the example
-structure:
+the software converts the example structures into `aisdk.LLMToolArgument` objects.
+The JSON data type of the `aisdk.LLMToolArgument` object depends on the field
+values of the example structure:
 
 | Input Data Type | JSON Data Type | Example |
 | --- | --- | --- |
-| real-valued scalar integer | `"integer"` | `struct(x=3)` |
-| real-valued scalar | `"number"` | `struct(x=3.14)` |
-| logical scalar | `"boolean"` | `struct(tf=true)` |
-| string scalar or character vector | `"string"` | `struct(str="hello")`,`struct(str='hi')` |
+| integer | `"integer"` | `struct(x=int32(3))` |
+| double or single | `"number"` | `struct(x=3)`, `struct(x=single(3.14))` |
+| logical | `"boolean"` | `struct(tf=true)` |
+| string or char | `"string"` | `struct(str="hello")`, `struct(str='hi')` |
 
-To use other data types, including non-scalar inputs, complex numbers, and specialized
+To use other data types, including complex numbers, and specialized
 objects including custom objects, add the data to the agent workspace and configure the tool
-to work with the agent workspace. For more information, see [`aisdk.AIAgent`](aisdk.AIAgent.md).
+to work with the agent workspace. For more information, see [`Configure Tool to Use Agent Workspace`](#configure-tool-to-use-agent-workspace).
+
+#### Data Size
+
+Tool arguments can be scalars or 1-D arrays.
+
+If you provide an example argument as an array, such as `InputArguments = struct(x=[1 2 3])`, the resulting tool accepts 1-D arrays of arbitrary length. To specify an input array of fixed length, use the `Size` name-value argument.
+
+To use matrices, higher-dimensional arrays, or large 1-D arrays, use the agent workspace instead.
+
 ## See Also
 <a id="see-also"></a>
 

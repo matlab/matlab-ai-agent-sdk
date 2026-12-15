@@ -4,6 +4,14 @@ classdef tjsonSchemaFromPrototype < matlab.unittest.TestCase
 %   Copyright 2026 The MathWorks, Inc.
 
     methods (Test, TestTags = {'Unit'})
+        function numericPrototype_preservesClassMapping(testCase)
+            schema = aisdk.client.internal.jsonSchemaFromPrototype( ...
+                struct(a=3,b=int32(3),c=int32([1 2])));
+            testCase.verifyEqual(schema.properties.a.type,"number");
+            testCase.verifyEqual(schema.properties.b.type,"integer");
+            testCase.verifyEqual(schema.properties.c,struct("type","array","items",struct("type","integer")));
+        end
+
         function scalarStructProducesObjectSchema(testCase)
             proto = struct("name", "", "age", int32(0));
             schema = aisdk.client.internal.jsonSchemaFromPrototype(proto);

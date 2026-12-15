@@ -4,65 +4,6 @@ classdef tClientBase < matlab.unittest.TestCase
 %   Copyright 2026 The MathWorks, Inc.
 
     methods (Test, TestTags = {'Unit'})
-        function encodeToolSingleRequired(testCase)
-            tool = aisdk.LLMTool(@(x) x, Name="myFcn", Description="A function", ...
-                InputArguments=aisdk.LLMToolArgument("x", DataType="number", Description="Value"), ...
-                OutputArguments=aisdk.LLMToolArgument("result"));
-            schema = captureToolSchema(tool);
-            testCase.verifyEqual(schema.type, "object");
-            testCase.verifyTrue(isfield(schema.properties, "x"));
-            testCase.verifyEqual(schema.properties.x.type, "number");
-            testCase.verifyEqual(schema.properties.x.description, "Value");
-            testCase.verifyEqual(schema.required, {"x"});
-        end
-
-        function encodeToolMultipleParams(testCase)
-            tool = aisdk.LLMTool(@(x) x, Name="myFcn", Description="A function", ...
-                InputArguments=[aisdk.LLMToolArgument("a", DataType="number"), ...
-                        aisdk.LLMToolArgument("b", DataType="string")], ...
-                OutputArguments=aisdk.LLMToolArgument("result"));
-            schema = captureToolSchema(tool);
-            testCase.verifyTrue(isfield(schema.properties, "a"));
-            testCase.verifyTrue(isfield(schema.properties, "b"));
-            testCase.verifyEqual(schema.properties.a.type, "number");
-            testCase.verifyEqual(schema.properties.b.type, "string");
-        end
-
-        function argumentsToSchema_withEmptyDataType_omitsTypeField(testCase)
-            import matlab.unittest.constraints.HasField
-            tool = aisdk.LLMTool(@(x) x, Name="myFcn", Description="A function", ...
-                InputArguments=aisdk.LLMToolArgument("x", DataType="", Description="A param"), ...
-                OutputArguments=aisdk.LLMToolArgument("result"));
-            schema = captureToolSchema(tool);
-            testCase.verifyThat(schema.properties.x, ~HasField("type"));
-        end
-
-        function argumentsToSchema_withEmptyDescription_omitsField(testCase)
-            import matlab.unittest.constraints.HasField
-            tool = aisdk.LLMTool(@(x) x, Name="myFcn", Description="A function", ...
-                InputArguments=aisdk.LLMToolArgument("x", DataType="number", Description=""), ...
-                OutputArguments=aisdk.LLMToolArgument("result"));
-            schema = captureToolSchema(tool);
-            testCase.verifyThat(schema.properties.x, ~HasField("description"));
-        end
-
-        function encodeToolOmitsRequiredWhenNoneRequired(testCase)
-            tool = aisdk.LLMTool(@(x) x, Name="myFcn", Description="A function", ...
-                InputArguments=aisdk.LLMToolArgument("x", DataType="number", Required=false), ...
-                OutputArguments=aisdk.LLMToolArgument("result"));
-            schema = captureToolSchema(tool);
-            testCase.verifyFalse(isfield(schema, "required"));
-        end
-
-        function encodeToolMultipleRequired(testCase)
-            tool = aisdk.LLMTool(@(x) x, Name="myFcn", Description="A function", ...
-                InputArguments=[aisdk.LLMToolArgument("a", DataType="number"), ...
-                        aisdk.LLMToolArgument("b", DataType="number")], ...
-                OutputArguments=aisdk.LLMToolArgument("result"));
-            schema = captureToolSchema(tool);
-            testCase.verifyEqual(sort(schema.required), sort(["a", "b"]));
-        end
-
         %% normalizeMessages
         function stringWrapsAsTextMessage(testCase)
             msgs = aisdk.client.ClientBase.normalizeMessages("hello");
@@ -107,6 +48,17 @@ classdef tClientBase < matlab.unittest.TestCase
                     struct("choices", struct("message", struct("role","assistant","content","x")), ...
                     "usage", struct("prompt_tokens",0,"completion_tokens",0,"total_tokens",0))));
             end
+        end
+
+    end
+
+    methods (Test, TestTags = {'Integration'})
+        function arrayToolSchema_isSentInRequest(testCase)
+            arg = aisdk.LLMToolArgument("x",DataType="number",Size=[1 3]);
+            tool = aisdk.LLMTool(@(x) x,Name="identity",InputArguments=arg,OutputArguments=aisdk.LLMToolArgument("result"));
+            schema = captureToolSchema(tool);
+            testCase.verifyEqual(schema.properties.x,struct("type","array", ...
+                "items",struct("type","number"),"minItems",3,"maxItems",3));
         end
 
     end
@@ -174,7 +126,8 @@ classdef tClientBase < matlab.unittest.TestCase
             client = aisdk.client.OpenAIClient("gpt-4o", APIKey="fake-key");
             client.sendRequestFcn = @fakeSend;
             generate(client, "hi");
-            testCase.verifyFalse(isfield(captured{1}, "tool_choice"));
+            testCase.verifyThat(captured{1}, ...
+                ~matlab.unittest.constraints.HasField("tool_choice"));
 
             function response = fakeSend(parameters, ~, ~, ~, ~, ~)
                 captured{1} = parameters;
@@ -268,7 +221,8 @@ classdef tClientBase < matlab.unittest.TestCase
             tool = aisdk.tool.LoadSkillTool(reg);
             schema = captureToolSchema(tool);
             testCase.verifyEqual(schema.type, "object");
-            testCase.verifyTrue(isfield(schema.properties, "name"));
+            testCase.verifyThat(schema.properties, ...
+                matlab.unittest.constraints.HasField("name"));
             testCase.verifyEqual(schema.properties.name.type, "string");
             testCase.verifyEqual(schema.required, {"name"});
         end

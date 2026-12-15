@@ -23,13 +23,12 @@ function schema = recursiveSchemaFromPrototype(prototype)
     elseif isstruct(prototype)
         schema = schemaFromStruct(prototype);
     elseif isstring(prototype) || iscellstr(prototype)
-        schema = struct("type","string");
-    elseif isinteger(prototype)
-        schema = struct("type","integer");
+        schema = struct("type",aisdk.internal.jsonTypeFromMATLABClass("string"));
+    elseif isinteger(prototype) || islogical(prototype)
+        schema = struct("type",aisdk.internal.jsonTypeFromMATLABClass(class(prototype)));
     elseif isnumeric(prototype) && ~isa(prototype,'dlarray')
-        schema = struct("type","number");
-    elseif islogical(prototype)
-        schema = struct("type","boolean");
+        % Structured outputs also accept other numeric classes as JSON numbers.
+        schema = struct("type",aisdk.internal.jsonTypeFromMATLABClass("double"));
     elseif iscategorical(prototype)
         schema = struct("type","string", ...
             "enum",{categories(prototype)});

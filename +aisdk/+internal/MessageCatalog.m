@@ -1,5 +1,5 @@
 classdef MessageCatalog
-%MessageCatalog Stores display and error messages for this repository
+%MessageCatalog Stores display, error, and LLM-facing messages for this repository
 
 %   Copyright 2026 The MathWorks, Inc.
 
@@ -63,7 +63,15 @@ catalog("aisdk:duplicateToolNames") = "Tool name ""{1}"" is not unique.";
 catalog("aisdk:reservedToolName") = "Tool name ""{1}"" is reserved for a built-in tool. Choose a different name by specifying the Name name-value argument.";
 catalog("aisdk:reservedMCPToolName") = "Tool name ""{1}"" is reserved for a built-in tool.";
 catalog("aisdk:invalidToolCallArguments") = "Unable to convert tool arguments to struct: {1}";
-catalog("aisdk:arrayPrototypeNotSupported") = "Array prototypes are not supported. Use scalar values in prototypes.";
+catalog("aisdk:llmToolArgument:complexValueInPrototype") = "Numeric values in tool argument prototypes must be real.";
+catalog("aisdk:llmToolArgument:arrayShapeNotSupported") = "Argument {1} must be a scalar, row vector, or column vector.";
+catalog("aisdk:llmToolArgument:characterShapeNotSupported") = "Character argument ""{1}"" must be a row vector. To pass multiple text values in a column, use a string array.";
+catalog("aisdk:llmToolArgument:invalidSize") = "Size must be [1 N] or [N 1], where N is a positive integer or NaN.";
+catalog("aisdk:llmToolArgument:sizeRequiresSingleFieldPrototype") = "Size can only be used when specifying a single argument. Create separate LLMToolArgument objects to specify multiple arguments with sizes.";
+catalog("aisdk:llmToolArgument:emptyPrototype") = "Array prototypes must contain at least one element. Use a nonempty example or define the array by name with DataType and Size.";
+catalog("aisdk:llmToolArgument:prototypeWithDataType") = "A struct prototype and DataType cannot be specified together.";
+catalog("aisdk:llmToolArgument:invalidDataType") = "DataType must be ""number"", ""integer"", ""boolean"", ""string"", or """" to leave it unspecified. Use Size to define an array.";
+catalog("aisdk:invalidArrayArgument") = "Argument ""{1}"" is not a supported vector. Supply a row or column vector of numeric, logical, or text values.";
 catalog("aisdk:unsupportedMATLABType") = "Unable to convert data type ""{1}"" to JSON schema. Data type must be numeric, logical, string, or char.";
 catalog("aisdk:missingTypeAnnotation") = "Unable to infer data type of argument ""{1}"". Specify the class in an arguments block or set the DataType name-value argument.";
 catalog("aisdk:invalidFunctionDefinition") = "First argument must be a function handle or an mcpHTTPClient object.";

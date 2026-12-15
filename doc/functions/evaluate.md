@@ -22,9 +22,15 @@ evaluates the tool `tool` with the input arguments
 
 `[output,newData] = evaluate(tool,inputArguments,data)`
 also uses the data `data`. The LLM does not directly interact with
-`data`. For example, use this for large amounts of data, or data types
-that cannot be converted to JSON data types, such as complex numbers, arrays, or custom
-classes.
+`data`. For example, use this for:
+
+- Large amounts of data.
+
+- Data types that cannot be converted to JSON data types, such as complex
+numbers or custom objects.
+
+- Matrices.
+
 ## Examples
 <a id="examples"></a>
 ### Manually Evaluate Local LLM Tool
@@ -134,8 +140,8 @@ Additional input data, specified as a structure.
 
 Instead of providing data to an LLM directly, you can store the data in a structure
 in the workspace and configure tools to read and write to the structure. For example,
-use this for large amounts of data, or data types that cannot be converted to JSON data
-types, such as complex numbers, arrays, or custom classes.
+use this for large amounts of data, matrices, or data types that cannot be converted to JSON data
+types, such as complex numbers or custom classes.
 
 To configure a tool to operate on the input data:
 

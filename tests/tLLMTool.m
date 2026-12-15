@@ -3,6 +3,12 @@ classdef tLLMTool < matlab.unittest.TestCase
 
 %   Copyright 2026 The MathWorks, Inc.
 
+    properties (TestParameter)
+        FactoryCase = struct( ...
+            "prototype",struct("Arguments",struct("values",[0 0]),"Expected",[1 2]), ...
+            "argument",struct("Arguments",aisdk.LLMToolArgument(struct("values",0),Size=[NaN 1]),"Expected",[1;2]));
+    end
+
     methods (TestClassSetup)
         function addFunctionsToPath(testCase)
             testCase.applyFixture(matlab.unittest.fixtures.PathFixture( ...
@@ -14,6 +20,13 @@ classdef tLLMTool < matlab.unittest.TestCase
     end
 
     methods (Test, TestTags = {'Unit'})
+        function arrayFactorySyntaxes_preserveVectorConversion(testCase, FactoryCase)
+            tool = aisdk.LLMTool(@(values) values,Name="identity", ...
+                InputArguments=FactoryCase.Arguments,OutputArguments=aisdk.LLMToolArgument("result"));
+            result = tool.evaluate(jsondecode('{"values":[1,2]}'));
+            testCase.verifyEqual(result.result,FactoryCase.Expected);
+        end
+
         function createFromFunctionHandle(testCase)
             tool = aisdk.LLMTool(@addTwoNumbers);
             testCase.verifyClass(tool, "aisdk.tool.LocalLLMTool");

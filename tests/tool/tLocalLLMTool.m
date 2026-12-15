@@ -20,6 +20,69 @@ classdef tLocalLLMTool < matlab.unittest.TestCase
     end
 
     methods (Test, TestTags = {'Unit'})
+        function inputSchema_requiredScalar_includesTypeAndDescription(testCase)
+            tool = aisdk.LLMTool(@(x) x, Name="myFcn", ...
+                InputArguments=aisdk.LLMToolArgument("x", DataType="number", Description="Value"), ...
+                OutputArguments=aisdk.LLMToolArgument("result"));
+            schema = tool.inputSchema();
+            testCase.verifyEqual(schema.type, "object");
+            testCase.verifyThat(schema.properties, ...
+                matlab.unittest.constraints.HasField("x"));
+            testCase.verifyEqual(schema.properties.x.type, "number");
+            testCase.verifyEqual(schema.properties.x.description, "Value");
+            testCase.verifyEqual(schema.required, {"x"});
+        end
+
+        function inputSchema_multipleScalars_preservesTypes(testCase)
+            tool = aisdk.LLMTool(@(x) x, Name="myFcn", ...
+                InputArguments=[aisdk.LLMToolArgument("a", DataType="number"), ...
+                        aisdk.LLMToolArgument("b", DataType="string")], ...
+                OutputArguments=aisdk.LLMToolArgument("result"));
+            schema = tool.inputSchema();
+            testCase.verifyThat(schema.properties, ...
+                matlab.unittest.constraints.HasField("a"));
+            testCase.verifyThat(schema.properties, ...
+                matlab.unittest.constraints.HasField("b"));
+            testCase.verifyEqual(schema.properties.a.type, "number");
+            testCase.verifyEqual(schema.properties.b.type, "string");
+        end
+
+        function inputSchema_unspecifiedType_omitsTypeField(testCase)
+            import matlab.unittest.constraints.HasField
+            tool = aisdk.LLMTool(@(x) x, Name="myFcn", ...
+                InputArguments=aisdk.LLMToolArgument("x", DataType="", Description="A param"), ...
+                OutputArguments=aisdk.LLMToolArgument("result"));
+            schema = tool.inputSchema();
+            testCase.verifyThat(schema.properties.x, ~HasField("type"));
+        end
+
+        function inputSchema_emptyDescription_omitsDescriptionField(testCase)
+            import matlab.unittest.constraints.HasField
+            tool = aisdk.LLMTool(@(x) x, Name="myFcn", ...
+                InputArguments=aisdk.LLMToolArgument("x", DataType="number", Description=""), ...
+                OutputArguments=aisdk.LLMToolArgument("result"));
+            schema = tool.inputSchema();
+            testCase.verifyThat(schema.properties.x, ~HasField("description"));
+        end
+
+        function inputSchema_allOptional_omitsRequiredField(testCase)
+            tool = aisdk.LLMTool(@(x) x, Name="myFcn", ...
+                InputArguments=aisdk.LLMToolArgument("x", DataType="number", Required=false), ...
+                OutputArguments=aisdk.LLMToolArgument("result"));
+            schema = tool.inputSchema();
+            testCase.verifyThat(schema, ...
+                ~matlab.unittest.constraints.HasField("required"));
+        end
+
+        function inputSchema_multipleRequired_listsRequiredNames(testCase)
+            tool = aisdk.LLMTool(@(x) x, Name="myFcn", ...
+                InputArguments=[aisdk.LLMToolArgument("a", DataType="number"), ...
+                        aisdk.LLMToolArgument("b", DataType="number")], ...
+                OutputArguments=aisdk.LLMToolArgument("result"));
+            schema = tool.inputSchema();
+            testCase.verifyEqual(sort(schema.required), sort(["a", "b"]));
+        end
+
         function constructFromFunctionHandle(testCase)
             tool = aisdk.tool.LocalLLMTool(@addTwoNumbers);
             testCase.verifyEqual(tool.Name, "addTwoNumbers");
@@ -145,7 +208,7 @@ classdef tLocalLLMTool < matlab.unittest.TestCase
                 InputArguments=struct("a", 5, "b", 3));
             testCase.verifyLength(tool.InputArguments, 2);
             testCase.verifyEqual(tool.InputArguments(1).Name, "a");
-            testCase.verifyEqual(tool.InputArguments(1).DataType, "integer");
+            testCase.verifyEqual(tool.InputArguments(1).DataType, "number");
         end
 
         function inputsFromllmToolArgument(testCase)
@@ -210,12 +273,6 @@ classdef tLocalLLMTool < matlab.unittest.TestCase
             tools = [tool1, tool2];
             found = tools.select("addTwoNumbersUsingNVP");
             testCase.verifyEqual(found.Name, "addTwoNumbersUsingNVP");
-        end
-
-        function select_unknownName_throwsError(testCase)
-            tool = aisdk.tool.LocalLLMTool(@addTwoNumbers);
-            testCase.verifyError(@() tool.select("nonexistent"), ...
-                "aisdk:invalidFunctionCall");
         end
 
         function metadataDoubleTypeMapsToNumber(testCase)
@@ -371,15 +428,6 @@ classdef tLocalLLMTool < matlab.unittest.TestCase
 
         function reservedFunctionName_errors(testCase)
             % The check covers a name derived from the function, too.
-            testCase.verifyError( ...
-                @() aisdk.tool.LocalLLMTool(@loadSkill, ...
-                    InputArguments=aisdk.LLMToolArgument("x"), ...
-                    OutputArguments=aisdk.LLMToolArgument("y")), ...
-                "aisdk:reservedToolName");
-        end
-
-        function reservedFunctionName_errorPointsAtName(testCase)
-            % The user did not pick the name, so tell them how to change it.
             testCase.verifyError( ...
                 @() aisdk.tool.LocalLLMTool(@loadSkill, ...
                     InputArguments=aisdk.LLMToolArgument("x"), ...
